@@ -24,6 +24,7 @@ socket_wall      = 3;
 // Otherwise: the distance between rib crests on your hose, in mm.
 thread_pitch     = 0;
 thread_height    = 1.2;   // how far the thread ridge sticks in
+thread_width     = 2.5;   // ridge width along the hose axis
 
 /* ---------- airflow ---------- */
 bore_d = 28;              // internal air path diameter
@@ -77,15 +78,32 @@ module socket_bore() {
 }
 
 module socket_thread() {
-    // single-start internal helical ridge
+    // single-start internal helical ridge with a triangular profile.
+    // A 2D polar wedge is twisted: its angular width becomes the ridge's axial width.
     if (thread_pitch > 0) {
         turns = socket_depth / thread_pitch;
+        r  = socket_mouth_d/2;
+        A  = thread_width / thread_pitch * 360;   // wedge angle = axial width
+        n  = 16;
+        inner = [for (i = [0:n]) let(a = A*i/n, d = thread_height*(1 - abs(2*i/n - 1)))
+                    [(r - 0.2 - d)*cos(a), (r - 0.2 - d)*sin(a)]];
+        outer = [for (i = [n:-1:0]) let(a = A*i/n) [(r + 0.5)*cos(a), (r + 0.5)*sin(a)]];
         intersection() {
-            cylinder(h = socket_depth, d = socket_mouth_d + 1);
-            linear_extrude(height = socket_depth, twist = -360*turns, slices = ceil(turns*48), convexity = 6)
-                translate([socket_mouth_d/2, 0]) scale([thread_height, 1.2]) circle(d = 2, $fn = 24);
+            cylinder(h = socket_depth - 1.5, d = socket_mouth_d + 1);
+            linear_extrude(height = socket_depth, twist = -360*turns, slices = ceil(turns*64), convexity = 6)
+                polygon(concat(inner, outer));
         }
     }
+}
+
+// short ring for test-fitting the hose before printing the full valve
+module test_ring() {
+    difference() {
+        cylinder(h = socket_depth + 2, r = sock_or);
+        translate([0,0,2]) socket_bore();
+        translate([0,0,-1]) cylinder(h = 5, r = bore_r);
+    }
+    translate([0,0,2]) socket_thread();
 }
 
 // a socket tube pointing along +Z, base at z = 0, total length L
@@ -256,5 +274,6 @@ if (PART == "body")     body();
 if (PART == "rotor")    rotor();
 if (PART == "lid")      lid();
 if (PART == "knob")     knob();
+if (PART == "test")     test_ring();
 if (PART == "assembly") assembly();
 if (PART == "section")  assembly(true);
