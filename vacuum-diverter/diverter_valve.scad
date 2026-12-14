@@ -165,6 +165,13 @@ module body() {
         translate([0,0,-1]) cylinder(h = floor_t + 2, d = shaft_d + 0.6);
         // stop groove in floor
         translate([0,0,floor_t - groove_depth]) groove();
+        // outlet labels engraved on the outer side of each outlet tube
+        // (text is pre-rotated 180 deg so it reads upright when wall-mounted, lid down)
+        for (l = [[-outlet_ang, "AIR", -1], [outlet_ang, "HAND", 1]])
+            rotate([0,0,l[0]]) translate([body_or + 16, l[2]*(sock_or - 0.7), port_zw])
+                rotate(l[2] > 0 ? [90,0,180] : [90,0,0]) linear_extrude(3)
+                    rotate([0,0,180]) text(l[1], size = 6, halign = "center", valign = "center",
+                                           font = "Liberation Sans:style=Bold");
         // lid screw pilots
         for (a = [0,90,180,270]) rotate([0,0,a]) translate([screw_r,0,body_h - 8]) cylinder(h = 9, d = screw_pilot, $fn = 24);
     }
@@ -247,11 +254,6 @@ module lid() {
         union() {
             cylinder(h = lid_t, r = flange_r);
             translate([0,0,lid_t - 0.01]) socket_tube(sock_len);
-            // labels
-            for (s = [[outlet_ang, "AIR"], [-outlet_ang, "HAND"]])
-                rotate([0,0,s[0]]) translate([sock_or + 9, 0, lid_t - 0.01])
-                    rotate([0,0,90]) linear_extrude(0.8)
-                        text(s[1], size = 6, halign = "center", valign = "center", font = "Liberation Sans:style=Bold");
         }
         translate([0,0,-1]) cylinder(h = lid_t + 2, r = bore_r);
         // recess for rotor sealing ring

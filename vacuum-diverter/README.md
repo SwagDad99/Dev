@@ -1,5 +1,9 @@
 # Vacuum 3-way diverter valve (33 mm hose)
 
+**Wall-mounted version:** the body has a back plate with two keyhole slots. Hang it with the lid (inlet) pointing down and the knob on top. The outlets point out from the wall at ±45°.
+Drive two wood screws (#8 or 4 mm) into the wall, about 100 mm apart side by side, and leave the heads about 3 mm out. Fit the heads into the round holes, then let the valve slide down.
+**AIR** and **HAND** are engraved on the outlets.
+
 One inlet (top) and two outlets (AIR / HAND). Turn the knob underneath to send suction to one outlet or the other.
 A drum inside the valve has a 28 mm elbow that lines up with one outlet at a time. A peg in a groove stops it exactly at each outlet.
 
@@ -8,7 +12,7 @@ A drum inside the valve has a 28 mm elbow that lines up with one outlet at a tim
 ## Parts (`stl/` or `3mf/`)
 | Part  | Print orientation | Notes |
 |-------|------------------|-------|
-| body  | floor down       | Use supports inside the two side sockets only (or "support on build plate only") |
+| body  | floor down       | Supports "on build plate only", which keeps supports out of the threaded sockets |
 | rotor | as exported (shaft down, peg down) | Raise it on a brim or rotate 180° and support the shaft; the inner elbow prints without supports |
 | lid   | flat face down   | No supports |
 | knob  | flat face down   | No supports |
