@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Metaball Background</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet, gallery-like; the effect is the whole show.
+   IDEA: a lava lamp / mercury in a dish, seen through a monochrome lens.
+   PICTURE: full-bleed live metaballs, a tuning panel floats over it.
+   COLOUR and TYPE: pure black and white, one neutral graphite panel; Inter Tight.
+   LAYOUT: canvas fills the screen; title top-left, panel bottom-left, stacks full-width on phones. */
+:root{color-scheme:dark;--panel:rgba(22,22,22,.88);--ink:#f4f4f4;--mute:#a3a3a3;--line:#3a3a3a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.5 "Inter Tight",system-ui,sans-serif;overflow:hidden}
+#bg{position:fixed;inset:0;width:100%;height:100%;display:block}
+h1{position:fixed;top:clamp(16px,3vw,32px);left:clamp(16px,3vw,32px);margin:0;font-size:clamp(28px,4vw,44px);line-height:1.05;font-weight:600;color:#fff;mix-blend-mode:difference;pointer-events:none}
+#panel{position:fixed;left:clamp(12px,3vw,32px);bottom:clamp(12px,3vw,32px);width:min(360px,calc(100vw - 24px));max-height:calc(100vh - 110px);overflow:auto;background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:16px 18px;transition:opacity .25s,transform .25s}
+#panel.hide{opacity:0;transform:translateY(12px);pointer-events:none}
+.ends{display:grid;grid-template-columns:repeat(3,1fr);margin:-10px 58px 4px 94px;font-size:13px;color:var(--mute)}
+.ends span:nth-child(2){text-align:center}.ends span:last-child{text-align:right}
+.row[hidden]{display:none}
+.row{display:grid;grid-template-columns:84px minmax(0,1fr) 48px;align-items:center;gap:10px;margin:4px 0}
+.row label{color:var(--mute);font-size:14px}
+.row output{font-variant-numeric:tabular-nums;text-align:right;font-size:13px;color:var(--mute)}
+input[type=range]{width:100%;height:36px;accent-color:#fff;background:none}
+.seg{display:flex;gap:4px;margin:10px 0 6px;background:#0c0c0c;border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{flex:1;min-height:38px;border:0;border-radius:7px;background:none;color:var(--mute);font:inherit;cursor:pointer}
+.seg button[aria-pressed=true]{background:#f4f4f4;color:#000;font-weight:600}
+.toggles{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0}
+.toggles label{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;accent-color:#fff}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.btns button,#show{min-height:42px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:#1f1f1f;color:var(--ink);font:inherit;cursor:pointer}
+.btns button.primary{background:#f4f4f4;color:#000;border-color:#f4f4f4;font-weight:600}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.hint{margin:10px 0 0;color:var(--mute);font-size:13px}
+details{margin-top:10px}summary{cursor:pointer;color:var(--mute);font-size:13px;min-height:28px}
+textarea{width:100%;height:140px;margin-top:6px;background:#0c0c0c;color:#ddd;border:1px solid var(--line);border-radius:8px;font:12px/1.4 ui-monospace,monospace;padding:8px;resize:vertical}
+#show{position:fixed;right:16px;bottom:16px;display:none;background:var(--panel)}
+#show.on{display:block}
+.nogl{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center}
+@media(max-width:600px){#panel{left:12px;right:12px;width:auto;max-height:52vh}}
+</style>
+</head>
+<body>
+<canvas id="bg" aria-label="Animated black and white metaballs that merge and separate"></canvas>
+<h1>Metaballs</h1>
+
+<div id="panel" role="region" aria-label="Effect settings">
+  <div class="row"><label for="count">Bubbles</label><input id="count" type="range" min="2" max="32" step="1"><output id="count-o"></output></div>
+  <div class="row"><label for="size">Size</label><input id="size" type="range" min="0.4" max="2.2" step="0.05"><output id="size-o"></output></div>
+  <div class="row"><label for="speed">Speed</label><input id="speed" type="range" min="0" max="3" step="0.05"><output id="speed-o"></output></div>
+  <div class="row"><label for="gravity">Gravity</label><input id="gravity" type="range" min="-1" max="1" step="0.01" list="zero" aria-describedby="grav-ends"><output id="gravity-o"></output></div>
+  <div class="ends" id="grav-ends"><span>Fall</span><span>Float</span><span>Rise</span></div>
+  <datalist id="zero"><option value="0"></option></datalist>
+  <div class="row"><label for="soft">Softness</label><input id="soft" type="range" min="0" max="1" step="0.01"><output id="soft-o"></output></div>
+  <div class="seg" role="group" aria-label="Style">
+    <button data-mode="0">Solid</button><button data-mode="1">Outline</button><button data-mode="2">Contours</button>
+  </div>
+  <div class="row" id="rings-row"><label for="rings">Rings</label><input id="rings" type="range" min="1" max="12" step="1"><output id="rings-o"></output></div>
+  <div class="toggles">
+    <label><input id="invert" type="checkbox"> Invert</label>
+    <label><input id="cursor" type="checkbox"> Follow cursor</label>
+  </div>
+  <div class="btns">
+    <button class="primary" id="copy">Copy code</button>
+    <button id="shuffle">Shuffle</button>
+    <button id="hide">Hide panel</button>
+  </div>
+  <p class="hint">Double-click Gravity to reset it. Copy code gives a paste-ready background with these settings. Press H to hide or show this panel.</p>
+  <details><summary>Show the code</summary><textarea id="code" readonly spellcheck="false"></textarea></details>
+</div>
+<button id="show">Show settings</button>
+
+<script>
+{
+/* Self-contained engine: this exact function is what "Copy code" exports. */
+function metaballs(cv, o) {
+  o = Object.assign({count:12,size:1,speed:1,gravity:0,soft:0,invert:false,mode:0,rings:4,cursor:true,seed:7}, o);
+  const gl = cv.getContext('webgl2', {antialias:false});
+  if (!gl) return null;
+  const MAX = 32;
+  const vs = '#version 300 es\nin vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  const fs = `#version 300 es
+precision highp float;
+uniform vec3 b[${MAX + 1}];uniform int n;uniform float soft,inv,rings;uniform int mode;out vec4 c;
+void main(){
+  vec2 q=gl_FragCoord.xy;float f=0.;
+  for(int i=0;i<${MAX + 1};i++){if(i>=n)break;vec2 d=q-b[i].xy;f+=b[i].z*b[i].z/(dot(d,d)+1.);}
+  f=min(f,3.);
+  float w=max(fwidth(f),1e-4),v;
+  if(mode==0){v=smoothstep(1.-max(w,soft*.9),1.+w,f);}
+  else if(mode==1){float d=abs(f-1.)/w;v=1.-smoothstep(1.+soft*6.,2.5+soft*14.,d);}
+  else{/* 1/sqrt(field) ~ distance in radii, so rings sit at even spacing outside the edge */
+       float x=(inversesqrt(max(f,1e-4))-1.)/.35;float d=abs(fract(x+.5)-.5)/max(fwidth(x),1e-4);
+       float l=(1.-smoothstep(.8+soft*3.,2.+soft*8.,d))*step(.5,x)*(1.-step(rings+.5,x));
+       v=max(l,smoothstep(1.-w,1.+w,f));}
+  v=mix(v,1.-v,inv);c=vec4(vec3(v),1.);
+}`;
+  const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); return x; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, 'p');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = k => gl.getUniformLocation(pr, k);
+  const uB = U('b'), uN = U('n'), uS = U('soft'), uI = U('inv'), uM = U('mode'), uR = U('rings');
+  const data = new Float32Array((MAX + 1) * 3);
+  let balls = [];
+  const seedBalls = () => {
+    let s = o.seed * 9301 + 49297;
+    const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    balls = Array.from({length: MAX}, () => ({
+      cx: .15 + r() * .7, cy: .15 + r() * .7, ax: .08 + r() * .3, ay: .08 + r() * .3,
+      fx: .15 + r() * .45, fy: .15 + r() * .45, px: r() * 6.28, py: r() * 6.28, r: .035 + r() * .075,
+      k: .55 + r() * .9, vy: 0, oy: 0
+    }));
+  };
+  seedBalls();
+  const dpr = () => Math.min(window.devicePixelRatio || 1, 2);
+  const fit = () => { const d = dpr(); cv.width = Math.round(cv.clientWidth * d); cv.height = Math.round(cv.clientHeight * d); gl.viewport(0, 0, cv.width, cv.height); };
+  const ro = new ResizeObserver(fit); ro.observe(cv); fit();
+  const m = {x: .5, y: .5, tx: .5, ty: .5, on: 0, ton: 0};
+  addEventListener('pointermove', e => { const b = cv.getBoundingClientRect(); m.tx = (e.clientX - b.left) / b.width; m.ty = 1 - (e.clientY - b.top) / b.height; m.ton = 1; });
+  document.documentElement.addEventListener('pointerleave', () => m.ton = 0);
+  let t = 0, last = performance.now();
+  const frame = now => {
+    const dt = Math.min(now - last, 50) / 1000 * o.speed; t += dt; last = now;
+    const W = cv.width, H = cv.height, S = Math.min(W, H) * o.size;
+    const ease = Math.min(1, dt * 1.5);
+    for (let i = 0; i < MAX; i++) {
+      const q = balls[i];
+      /* Gravity: each bubble eases toward its own terminal velocity (slider x 0.4 screens/s x its weight k),
+         so stronger settings pull harder and bubbles of different weight overtake, merge and split. */
+      q.vy += (o.gravity * .4 * q.k - q.vy) * ease;
+      q.oy += q.vy * dt;
+      if (i >= o.count) continue;
+      const m = Math.max(4, o.mode === 2 ? 2.5 + .35 * o.rings : 0) * q.r * S / H, P = 1 + 2 * m;
+      let y = q.cy + q.ay * Math.cos(t * q.fy + q.py) + q.oy;
+      y = ((y + m) % P + P) % P - m; /* wrap fully off-screen: leave the top, come back from the bottom */
+      data[i*3] = (q.cx + q.ax * Math.sin(t * q.fx + q.px)) * W;
+      data[i*3+1] = y * H;
+      data[i*3+2] = q.r * S;
+    }
+    m.x += (m.tx - m.x) * .12; m.y += (m.ty - m.y) * .12; m.on += ((o.cursor ? m.ton : 0) - m.on) * .08;
+    const k = o.count * 3;
+    data[k] = m.x * W; data[k+1] = m.y * H; data[k+2] = .07 * S * m.on;
+    gl.uniform3fv(uB, data); gl.uniform1i(uN, o.count + 1);
+    gl.uniform1f(uS, o.soft); gl.uniform1f(uI, o.invert ? 1 : 0); gl.uniform1i(uM, o.mode); gl.uniform1f(uR, o.rings);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  return { set(k, v) { o[k] = v; if (k === 'seed') seedBalls(); }, get: () => Object.assign({}, o) };
+}
+
+const cv = document.getElementById('bg');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fx = metaballs(cv, {speed: reduce ? 0.15 : 0.9});
+if (!fx) {
+  document.body.insertAdjacentHTML('beforeend', '<div class="nogl"><p>This browser has WebGL 2 turned off, so the effect can’t run here.</p></div>');
+} else {
+  const $ = id => document.getElementById(id);
+  const fmt = {count: v => v, size: v => (+v).toFixed(2), speed: v => (+v).toFixed(2),
+    rings: v => v,
+    gravity: v => +v === 0 ? '0' : (v < 0 ? '↓ ' : '↑ ') + Math.abs(v).toFixed(2), soft: v => (+v).toFixed(2)};
+  const code = $('code');
+  const exportCode = () => {
+    const s = fx.get();
+    code.value = '<!-- Metaball background: paste before </body> -->\n' +
+      '<canvas id="metaballs" style="position:fixed;inset:0;width:100vw;height:100vh;display:block;z-index:-1"></canvas>\n' +
+      '<script>\n(' + metaballs.toString() + ')(document.getElementById("metaballs"), ' + JSON.stringify(s) + ');\n<\/script>\n';
+  };
+  for (const k of Object.keys(fmt)) {
+    const el = $(k), out = $(k + '-o');
+    el.value = fx.get()[k]; out.textContent = fmt[k](el.value);
+    el.addEventListener('input', () => {
+      if (k === 'gravity' && Math.abs(el.value) < .05) el.value = 0; /* snap to the centre */
+      fx.set(k, +el.value); out.textContent = fmt[k](el.value); exportCode(); });
+  }
+  const g = $('gravity');
+  const resetG = () => { g.value = 0; g.dispatchEvent(new Event('input')); };
+  g.addEventListener('dblclick', resetG); document.querySelector('label[for=gravity]').addEventListener('dblclick', resetG);
+  const segs = [...document.querySelectorAll('.seg button')];
+  const paint = () => { segs.forEach(b => b.setAttribute('aria-pressed', +b.dataset.mode === fx.get().mode)); $('rings-row').hidden = fx.get().mode !== 2; };
+  segs.forEach(b => b.addEventListener('click', () => { fx.set('mode', +b.dataset.mode); paint(); exportCode(); }));
+  paint();
+  for (const k of ['invert', 'cursor']) {
+    const el = $(k); el.checked = fx.get()[k];
+    el.addEventListener('change', () => { fx.set(k, el.checked); exportCode(); });
+  }
+  $('shuffle').addEventListener('click', () => { fx.set('seed', Math.floor(Math.random() * 1e6)); exportCode(); });
+  $('copy').addEventListener('click', async () => {
+    exportCode();
+    const b = $('copy');
+    try { await navigator.clipboard.writeText(code.value); b.textContent = 'Copied'; }
+    catch { code.closest('details').open = true; code.select(); b.textContent = 'Select & copy below'; }
+    setTimeout(() => b.textContent = 'Copy code', 1800);
+  });
+  const panel = $('panel'), show = $('show');
+  const toggle = () => { panel.classList.toggle('hide'); show.classList.toggle('on', panel.classList.contains('hide')); };
+  $('hide').addEventListener('click', toggle); show.addEventListener('click', toggle);
+  addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) toggle(); });
+  exportCode();
+}
+}
+</script>
+</body>
+</html>
