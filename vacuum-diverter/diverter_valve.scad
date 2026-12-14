@@ -57,6 +57,16 @@ peg_d       = 5;
 peg_r       = 30;
 groove_depth= 3;
 
+/* ---------- wall mount plate (on the body, behind the outlets) ---------- */
+mount_plate   = true;
+plate_t       = 6;      // plate thickness
+plate_gap     = 2;      // gap between lid edge and plate
+plate_half_w  = 64;     // half width of plate
+keyhole_y     = 50;     // keyholes at +/- this from centre
+screw_shank   = 4.6;    // fits #8 / 4 mm wood screw
+screw_head    = 9.5;
+head_depth    = 3.2;
+
 $fn = 96;
 
 /* ---------- derived ---------- */
@@ -158,8 +168,35 @@ module body() {
         // lid screw pilots
         for (a = [0,90,180,270]) rotate([0,0,a]) translate([screw_r,0,body_h - 8]) cylinder(h = 9, d = screw_pilot, $fn = 24);
     }
+    if (mount_plate) mount_plate();
     // thread ridges in outlet sockets
     outlet_dirs() translate([body_or + sock_len - socket_depth, 0, port_zw]) rotate([0,90,0]) socket_thread();
+}
+
+/* ---------------- MOUNT PLATE ---------------- */
+// Plate sits at -X (opposite the outlets, which point +/-45 deg from +X).
+// When hung, the lid/inlet points DOWN, so "up" on the wall is toward body z = 0.
+module keyhole(zbig, zsmall) {
+    // big hole for the screw head, slot running toward z = 0 (= up on the wall)
+    translate([-1,0,zbig]) rotate([0,90,0]) cylinder(h = plate_t + 2, d = screw_head + 0.6, $fn = 32);
+    hull() for (z = [zbig, zsmall]) translate([-1,0,z]) rotate([0,90,0]) cylinder(h = plate_t + 2, d = screw_shank, $fn = 24);
+    // head channel on the front (room side) of the plate
+    hull() for (z = [zbig, zsmall]) translate([plate_t - head_depth, 0, z]) rotate([0,90,0]) cylinder(h = head_depth + 1, d = screw_head + 0.6, $fn = 32);
+}
+module mount_plate() {
+    px = -(flange_r + plate_gap + plate_t);      // back face (against wall)
+    difference() {
+        union() {
+            translate([px, -plate_half_w, 0]) cube([plate_t, 2*plate_half_w, body_h]);
+            // web tying plate to the body
+            translate([px, -24, 0]) cube([px*-1 - body_ir + 9, 48, body_h - flange_t - cone_h]);
+            translate([px, -24, 0]) cube([plate_t + plate_gap + 1, 48, body_h]);
+        }
+        translate([0,0,floor_t]) cylinder(h = body_h, r = body_ir);   // keep rotor cavity clear
+        for (y = [-keyhole_y, keyhole_y]) translate([px, y, 0]) keyhole(body_h - 16, 14);
+        translate([0,0,floor_t - groove_depth]) groove();               // keep stop groove clear
+        translate([0,0,-1]) cylinder(h = floor_t + 2, d = shaft_d + 0.6);
+    }
 }
 
 /* ---------------- ROTOR ---------------- */
@@ -270,6 +307,15 @@ module assembly(cut = false) {
     }
 }
 
+// preview as hung on the wall: lid down, wall = translucent panel
+module mounted_view() {
+    px = -(flange_r + plate_gap + plate_t);
+    rotate([0,180,0]) {           // flip: lid down
+        assembly();
+        %translate([px - 3, -150, -120]) cube([3, 300, 260]);
+    }
+}
+if (PART == "mounted")  mounted_view();
 if (PART == "body")     body();
 if (PART == "rotor")    rotor();
 if (PART == "lid")      lid();
