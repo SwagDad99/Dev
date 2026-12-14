@@ -284,6 +284,8 @@ module knob() {
         for (a = [30:30:330]) rotate([0,0,a]) translate([knob_d/2 + 2.5, 0, -1]) cylinder(h = knob_h + 2, r = 4.5, $fn = 32);
         // D socket for shaft (shaft enters from top, z = knob_h)
         translate([0,0,knob_h - 12]) d_hole();
+        // set screw (M3) through the side, pressing on the shaft's flat (-Y side)
+        translate([0, 0, knob_h - 6]) rotate([90,0,0]) cylinder(h = knob_d, d = screw_pilot, $fn = 24);
         // screw from below
         translate([0,0,-1]) cylinder(h = knob_h, d = screw_clear, $fn = 24);
         translate([0,0,-1]) cylinder(h = 3, d = 7, $fn = 24);
