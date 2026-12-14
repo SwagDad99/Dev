@@ -15,6 +15,7 @@ Open `index.html` in a browser to play with it. A settings panel lets you tune t
 | Softness | From crisp edges to a soft glow |
 | Style | Solid, Outline, or Contours (solid blobs with rings around them) |
 | Rings | Number of contour rings, 1–12 (Contours style only, default 4) |
+| Hollow | Contours style only: drops the solid fill, so the blob's edge becomes a line and rings continue inside it too |
 | Invert | Black blobs on white |
 | Follow cursor | Adds a blob that follows the mouse |
 | Shuffle | New random arrangement |
