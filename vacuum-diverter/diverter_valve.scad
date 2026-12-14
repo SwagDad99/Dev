@@ -291,10 +291,15 @@ module knob() {
         translate([0,0,-1]) cylinder(h = 3, d = 7, $fn = 24);
     }
 }
+// Knob hole is sized to the shaft AS PRINTED (measured), not the nominal shaft.
+knob_shaft_round = 10.6;   // measured across the round part
+knob_shaft_flat  = 9.7;    // measured from the flat to the opposite round side
+knob_fit         = 0.25;   // total clearance on the diameter
 module d_hole() {
+    flat_from_centre = knob_shaft_flat - knob_shaft_round/2 + knob_fit/2;
     difference() {
-        cylinder(h = 13, d = shaft_d + 0.4);
-        translate([-shaft_d, -shaft_d - (shaft_d/2 - shaft_flat) - 0.2, -1]) cube([2*shaft_d, shaft_d, 15]);
+        cylinder(h = 13, d = knob_shaft_round + knob_fit);
+        translate([-shaft_d, -shaft_d - flat_from_centre, -1]) cube([2*shaft_d, shaft_d, 15]);
     }
 }
 
