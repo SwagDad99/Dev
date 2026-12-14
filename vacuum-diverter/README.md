@@ -23,9 +23,9 @@ PETG or PLA, 3 walls, 15–20 % infill.
 1. Drop the rotor into the body, with the shaft through the floor hole and the peg in the curved groove.
 2. Push the knob onto the D-shaped shaft from below, with the pointer lined up with the arrow on the rotor top, and fix it with the screw.
 3. Put the lid on (its recess fits over the ring on the rotor) and screw it down.
-4. Twist the hoses into the sockets. They taper from 33.6 mm to 32.4 mm, so the ribs bite in as you screw.
+4. Screw the hoses into the sockets. Each socket has an internal thread with 8 mm pitch that matches the hose ribs. This was checked with the test ring in `test-fit/`.
 
 ## Adjusting (`diverter_valve.scad`, OpenSCAD)
 * `socket_mouth_d` / `socket_bottom_d`: the socket taper. Make it smaller for a tighter grip, larger if the hose won't go in.
-* `thread_pitch`: set this to your hose's rib spacing (mm) to add a real internal thread.
+* `thread_pitch`: the hose rib spacing (8 mm). Set it to 0 for a plain tapered socket.
 * `clr`: rotor clearance. Increase it if the rotor binds, decrease it for less leakage.

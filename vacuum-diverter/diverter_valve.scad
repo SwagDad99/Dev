@@ -22,7 +22,7 @@ socket_wall      = 3;
 // Optional internal thread to match the hose ribs.
 // 0 = plain tapered socket (works with any rib spacing).
 // Otherwise: the distance between rib crests on your hose, in mm.
-thread_pitch     = 0;
+thread_pitch     = 8;
 thread_height    = 1.2;   // how far the thread ridge sticks in
 thread_width     = 2.5;   // ridge width along the hose axis
 
