@@ -1,0 +1,105 @@
+# Graphite mold generator (Carvera Air)
+
+Turns a part model (STL or 3MF) into a **two-half split pour mold** and the **G-code to cut it** on a
+Makera Carvera Air. It was first built for a test pour mold cut from 7.9 mm laminate flooring, as a
+dry run before cutting the same molds in graphite.
+
+What it makes from one model:
+
+- `Mold_Half_A.stl`, `Mold_Half_B.stl`: the two halves, each a 100 x 100 x 7.9 mm board, parting face up
+- `Mold_Half_A_complete.nc`, `Mold_Half_B_complete.nc`: **one NC file per half**, with every cut and one tool change
+- `toolpath_preview.png`: the toolpaths, the simulated cut, and where material is left behind
+
+![toolpath preview](docs/toolpath_preview.png)
+
+*Preview made from the built-in sample part (`sample_part.py`). The bright bands on the right are deep,
+narrow slots that the 1 mm ball cannot finish with only 3 mm of reach (see [Limits](#limits)).*
+
+## Mold layout
+
+- **Split:** the part is split through the middle of its model **Y** extent. Model **X** runs across the
+  mold and model **Z = 0** (the part's base) faces the pour edge. Undercuts along Y are filled in, so each
+  half pulls straight off.
+- **Scale:** `--scale auto` (default) picks the largest 0.05 step that leaves `--min-floor` (1.8 mm) of
+  board under the cavity. The original anvil (53.6 x 17.9 x 15.7 mm) comes out at **0.65**.
+- **Pour edge:** the back edge (Y = 100), an end face of the clamped 15.8 mm block.
+- **Gating:** a tapered sprue (13 mm across at the edge down to 6 mm), a 4 x 5 mm runner, and one
+  4 x 2.5 mm gate into each foot the part stands on. Feet are found automatically from the model's base.
+  The gating is cut half into each half.
+- **Vents (half A only):** 1.2 mm wide, 0.4 mm deep. From each tip of the part out to the side edge,
+  and from each outer foot corner back to the pour edge.
+- **Alignment pins:** four 4 mm holes, 5 mm deep, at (10,10), (90,10), (10,90), (90,80). The last one is
+  off the square, so the halves only go together one way. Half B is already mirrored: cut both halves
+  face-up, then flip B onto A.
+
+## Each NC file
+
+1. Header comments listing both tools and the work zero.
+2. **Operation 1, `M6 T1`**, 3.175 mm (1/8") 2-flute flat end mill: roughing in 0.6 mm steps, leaving
+   0.15 mm, then the four pin holes as helical (spiral) cuts.
+3. **Tool change:** a `TOOL CHANGE` comment, spindle off (`M5`), then `M6 T2`.
+4. **Operation 2, `M6 T2`**, 1.0 mm ball end mill: two finishing passes (along X, then along Y) over
+   the cavity, sprue, runner and gates. On half A the vents are traced last, each starting off the
+   board edge.
+5. Spindle off, return to X0 Y0, and a single `M30`.
+
+`check_nc.py` confirms each file has **exactly two `M6` calls (T1 then T2) and one `M30` as the last
+command**, the spindle is stopped before the tool change and running before any cut, and no comment
+has nested parentheses. `make_mold.sh` runs it automatically and stops on a failure.
+
+## Usage
+
+```bash
+pip install -r requirements.txt
+
+# whole pipeline: heightfield -> mold STLs -> NC files -> check -> preview
+./make_mold.sh Anvil_Combined_Flat.3mf out
+
+# try it without a model of your own
+python3 sample_part.py sample.stl && ./make_mold.sh sample.stl out
+```
+
+Takes about a minute. Extra arguments after the output folder go to `build_mold.py`:
+
+```bash
+./make_mold.sh part.stl out --scale 0.6 --thickness 10 --pin-d 4.05
+```
+
+Steps one at a time:
+
+| Script | Does |
+|---|---|
+| `heights.py MODEL OUT.npz` | Ray-casts the model into a two-sided heightfield (`--res`, default 0.077 mm) |
+| `build_mold.py HEIGHTS.npz OUTDIR` | Builds both halves and writes `layout.json`. Options: `--scale`, `--board`, `--thickness`, `--min-floor`, `--ybase`, `--pin-d`, `--pin-depth`, `--vent-w`, `--vent-d` |
+| `cam.py OUTDIR A\|B` | Toolpaths for one half, simulates the cut, and reports run time, gouges and material left. Option: `--reach` |
+| `check_nc.py FILE.nc ...` | Checks the tool calls and program end (exit code 1 on a problem) |
+| `preview.py OUTDIR` | Writes `OUTDIR/toolpath_preview.png` |
+
+Cutting speeds and step sizes are the `T1` / `T2` dictionaries at the top of `cam.py`.
+
+## Carvera Air setup
+
+- **Work zero:** X0 Y0 at the board's **front-left corner**, Z0 on the **top face**. The pour edge goes at the back.
+- **Holding the board:** double-sided tape plus edge stops works best. The pin holes are 10 mm in from
+  the corners, and on half A the vents run off the left and right edges and off the back edge. If you
+  use clamps, put them at the middle of the front edge, or on the sides near Y = 30.
+- **Tools:** T1 is a 1/8" (3.175 mm) 2-flute flat end mill; T2 is a 1.0 mm ball end mill on a 1/8" shank.
+  `M6 Tn` should make the Air prompt for the tool and measure its length. If the controller rejects
+  `M6`, delete both `M6` lines, stop at the `TOOL CHANGE` comment, and swap the tool and set its length by hand.
+- **Order:** half A, then half B, each face-up, one file each.
+- **Dry run first:** set Z0 about 10 mm above the board and run the file in the air to check the clamps,
+  the travel and the tool change.
+- **Laminate:** about 10,000 RPM, 800 mm/min cutting, 200-250 mm/min plunging. The aluminium-oxide wear
+  layer dulls bits quickly, so use an old bit for roughing. Turn the feed down if it sounds rough.
+- **Graphite:** graphite dust conducts electricity and gets everywhere. Use a vacuum or dust collection,
+  keep the dust off the electronics, and clean the machine afterward. Graphite cuts dry; leave out coolant.
+
+## Limits
+
+- **Deep, narrow slots:** the toolpaths assume the 1 mm ball reaches only 3 mm below its 1/8" shank, so
+  they stop about 3 mm down in slots narrower than the shank instead of rubbing the shank on the wall.
+  The material-left panel of the preview shows where. With a long-reach or tapered-neck ball, run
+  `cam.py OUTDIR A --reach 6` (and the same for B) to finish them to full depth.
+- **Vent width:** the 1 mm ball cuts vents 1.0 mm wide, not the 1.2 mm in the STL.
+- **Pin fit:** 4.0 mm holes may be tight on real 4 mm dowels. Test one hole first, or use `--pin-d 4.05`.
+- **Not machine-verified:** the toolpaths come from this simulation, not from Makera CAM. Dry-run them first.

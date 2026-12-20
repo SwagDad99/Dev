@@ -1,0 +1,307 @@
+"""Heightmap CAM for one mold half -> a single Carvera Air NC file with one tool change.
+
+Usage:  python cam.py OUTDIR A|B [--reach 3.0]
+
+  --reach   how far the 1 mm ball can reach below its 1/8" shank (mm). With a long-reach or
+            tapered-neck ball, raise it so deep narrow slots get finished to full depth.
+
+Reads OUTDIR/Mold_Half_<H>.stl and OUTDIR/layout.json (from build_mold.py) and writes
+  OUTDIR/Mold_Half_<H>_complete.nc
+      op 1, T1 3.175 mm (1/8") flat end mill: rough cavity/sprue/runner + helical pin holes
+      M6 T2 tool change
+      op 2, T2 1.0 mm ball end mill: finish cavity/sprue/runner/gates (+ vents on half A)
+      one M30 at the end
+  OUTDIR/sim_<H>.npz   target and simulated surfaces, for preview.py
+
+WCS: X0 Y0 = front-left corner of the board, Z0 = top face of the board.
+The pour edge (sprue) is the back edge, Y = board size.
+"""
+import argparse
+import json
+import os
+import numpy as np
+import trimesh
+from scipy.ndimage import maximum_filter1d, minimum_filter, maximum_filter
+
+RES = 0.05                       # heightmap grid, mm
+SAFE, CLEAR = 3.0, 1.0           # rapid height / retract height above the board top
+
+# Tools and cutting data: starting points for laminate / HDF. For graphite see README.
+T1 = dict(n=1, name='3.175mm 1/8in 2-flute flat end mill', R=3.175 / 2, rpm=10000, feed=800, plunge=250,
+          stepdown=0.6, stepover=1.2, stock=0.15)
+T2 = dict(n=2, name='1.0mm ball end mill, 1/8in shank, 3mm+ reach', r=0.5, reach=3.0, shankR=3.175 / 2,
+          rpm=10000, feed=800, plunge=200, stepover=0.18, vent_feed=300)
+HELIX_PITCH = 0.3
+
+
+def shift(a, dy, dx, fill):
+    """out[i, j] = a[i + dy, j + dx], cells shifted in from outside get `fill`."""
+    out = np.full_like(a, fill)
+    ny, nx = a.shape
+    ys, yd = (slice(dy, ny), slice(0, ny - dy)) if dy >= 0 else (slice(0, ny + dy), slice(-dy, ny))
+    xs, xd = (slice(dx, nx), slice(0, nx - dx)) if dx >= 0 else (slice(0, nx + dx), slice(-dx, nx))
+    out[yd, xd] = a[ys, xs]
+    return out
+
+
+def disk_dilate(a, R):
+    """Max of `a` over a disk of radius R: the drop-cutter height of a flat end mill."""
+    rp = int(np.ceil(R / RES))
+    out = np.full_like(a, -1e9)
+    for dy in range(-rp, rp + 1):
+        half = np.sqrt(max(R * R - (dy * RES) ** 2, 0)) / RES
+        row = maximum_filter1d(a, size=2 * int(np.floor(half)) + 1, axis=1, mode='nearest')
+        out = np.maximum(out, shift(row, dy, 0, -1e9))
+    return out
+
+
+def ball_dilate(a, r):
+    """Drop-cutter height of a ball end mill of radius r (tip height)."""
+    rp = int(np.ceil(r / RES))
+    out = np.full_like(a, -1e9)
+    for dy in range(-rp, rp + 1):
+        for dx in range(-rp, rp + 1):
+            d2 = (dx * RES) ** 2 + (dy * RES) ** 2
+            if d2 > r * r:
+                continue
+            out = np.maximum(out, shift(a, dy, dx, -1e9) + np.sqrt(r * r - d2) - r)
+    return out
+
+
+def segments(mask):
+    d = np.diff(np.r_[0, mask.astype(int), 0])
+    return list(zip(np.where(d == 1)[0], np.where(d == -1)[0]))
+
+
+def simplify(pts, tol=0.003):
+    """Drop points that lie on the straight line between their neighbours (3D, within tol)."""
+    keep = [0]
+    for i in range(1, len(pts) - 1):
+        a, b = pts[keep[-1]], pts[i + 1]
+        seg = pts[keep[-1]:i + 2]
+        ab = b - a
+        L = np.linalg.norm(ab)
+        if L == 0:
+            continue
+        if (np.linalg.norm(np.cross(seg - a, ab), axis=1) / L).max() > tol:
+            keep.append(i)
+    keep.append(len(pts) - 1)
+    return pts[keep]
+
+
+class Program:
+    """Accumulates G-code and a rough run-time estimate."""
+
+    def __init__(self, header):
+        self.L = list(header) + ['G21', 'G90', 'G94', 'G17']
+        self.minutes = 0.0
+        self.pos = np.array([0.0, 0.0, SAFE])
+
+    def tool(self, t, banner):
+        self.L += ['', f'(===== {banner} =====)', f'(T{t["n"]}: {t["name"]})']
+        if t['n'] != 1:
+            self.rapid(z=SAFE)
+            self.L.append('M5')
+        self.L += [f'M6 T{t["n"]}', f'M3 S{t["rpm"]}', 'G4 S3']
+        self.rapid(z=SAFE)
+
+    def rapid(self, x=None, y=None, z=None):
+        p = self.pos.copy()
+        w = []
+        for i, (k, v) in enumerate(zip('XYZ', (x, y, z))):
+            if v is not None:
+                p[i] = v
+                w.append(f'{k}{v:.3f}')
+        self.minutes += np.linalg.norm(p - self.pos) / 3000
+        self.pos = p
+        self.L.append('G0 ' + ' '.join(w))
+
+    def feed(self, x, y, z, f):
+        p = np.array([x, y, z])
+        self.minutes += np.linalg.norm(p - self.pos) / f
+        self.pos = p
+        self.L.append(f'G1 X{x:.3f} Y{y:.3f} Z{z:.3f} F{f:.0f}')
+
+    def path(self, pts, f, plunge):
+        x, y, z = pts[0]
+        if np.hypot(*(self.pos[:2] - [x, y])) > 1e-6 or self.pos[2] < z:
+            if self.pos[2] < CLEAR:          # nothing stands above Z0, so hop at CLEAR
+                self.rapid(z=CLEAR)
+            self.rapid(x, y)
+            self.rapid(z=CLEAR)
+        self.feed(x, y, z, plunge)
+        for x, y, z in pts[1:]:
+            self.feed(x, y, z, f)
+        self.rapid(z=CLEAR)
+
+    def helix_hole(self, px, py, d, depth, R, f):
+        hr = (d - 2 * R) / 2
+        self.rapid(z=SAFE)
+        self.rapid(px + hr, py)
+        self.rapid(z=CLEAR)
+        self.feed(px + hr, py, 0.0, f)
+        z = 0.0
+        while z > -depth + 1e-9:
+            z = max(z - HELIX_PITCH, -depth)
+            self.L.append(f'G2 X{px + hr:.3f} Y{py:.3f} Z{z:.3f} I{-hr:.3f} J0 F{f}')
+            self.minutes += np.hypot(2 * np.pi * hr, HELIX_PITCH) / f
+        self.L.append(f'G2 X{px + hr:.3f} Y{py:.3f} I{-hr:.3f} J0 F{f}')   # clean-up circle at depth
+        self.minutes += 2 * np.pi * hr / f
+        self.feed(px, py, -depth, f)
+        self.rapid(z=SAFE)
+
+    def finish(self, path):
+        self.L += ['', '(===== END =====)']
+        self.rapid(z=SAFE)
+        self.L += ['M5', 'G0 X0 Y0', 'M30']
+        with open(path, 'w') as fh:
+            fh.write('\n'.join(self.L) + '\n')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('outdir')
+    ap.add_argument('half', choices=['A', 'B', 'a', 'b'])
+    ap.add_argument('--reach', type=float, default=T2['reach'], help='T2 reach below the shank, mm (default 3.0)')
+    args = ap.parse_args()
+    outdir, H = args.outdir, args.half.upper()
+    T2['reach'] = args.reach
+    lay = json.load(open(os.path.join(outdir, 'layout.json')))
+    half = lay['halves'][H]
+    B, T = lay['board'], lay['thickness']
+    X0, X1, Y0, Y1 = lay['region']
+    if H == 'B':                                  # half B is mirrored in X
+        X0, X1 = B - X1, B - X0
+
+    # ---------- target heightmap (Z relative to the board top; -50 = off the board) ----------
+    mesh = trimesh.load(os.path.join(outdir, f'Mold_Half_{H}.stl'))
+    gx = np.arange(X0, X1 + 1e-9, RES)
+    gy = np.arange(Y0, Y1 + 1e-9, RES)
+    GX, GY = np.meshgrid(gx, gy)
+    org = np.c_[GX.ravel(), GY.ravel(), np.full(GX.size, T + 20.0)]
+    loc, ri, _ = mesh.ray.intersects_location(org, np.tile([0, 0, -1.0], (GX.size, 1)), multiple_hits=False)
+    h = np.full(GX.size, -50.0)
+    h[ri] = loc[:, 2] - T
+    h = h.reshape(GX.shape)
+    h[GY > B + 1e-6] = -50.0
+    h[(GX < 0) | (GX > B)] = -50.0
+
+    ix = lambda x: int(round((x - X0) / RES))
+    iy = lambda y: int(round((y - Y0) / RES))
+    sim = np.zeros_like(h)
+
+    def stamp(x, y, z, prof):
+        rp = prof.shape[0] // 2
+        i, j = iy(y), ix(x)
+        i0, j0 = max(i - rp, 0), max(j - rp, 0)
+        i1, j1 = min(i + rp + 1, sim.shape[0]), min(j + rp + 1, sim.shape[1])
+        if i0 >= i1 or j0 >= j1:
+            return
+        sub = prof[i0 - (i - rp):i1 - (i - rp), j0 - (j - rp):j1 - (j - rp)] + z
+        np.minimum(sim[i0:i1, j0:j1], sub, out=sim[i0:i1, j0:j1])
+
+    def profile_flat(R):
+        rp = int(np.ceil(R / RES))
+        yy, xx = np.ogrid[-rp:rp + 1, -rp:rp + 1]
+        return np.where((xx * xx + yy * yy) * RES * RES <= R * R, 0.0, np.inf)
+
+    def profile_ball(r):
+        rp = int(np.ceil(r / RES))
+        yy, xx = np.ogrid[-rp:rp + 1, -rp:rp + 1]
+        d2 = (xx * xx + yy * yy) * RES * RES
+        return np.where(d2 <= r * r, r - np.sqrt(np.clip(r * r - d2, 0, None)), np.inf)
+
+    def sim_line(pts, prof):
+        for a, b in zip(pts[:-1], pts[1:]):
+            n = max(int(np.linalg.norm(b[:2] - a[:2]) / (RES / 2)), 1)
+            for t in np.linspace(0, 1, n + 1):
+                stamp(*(a + (b - a) * t), prof)
+
+    pflat, pball = profile_flat(T1['R']), profile_ball(T2['r'])
+    vents = [np.array(v, float) for v in half['vents']]
+    prog = Program([
+        f'(Mold half {H} - complete job: 2 tools, 1 tool change)',
+        f'(T1 = {T1["name"]} : roughing + alignment pin holes)',
+        f'(T2 = {T2["name"]} : finishing' + (' + vents)' if vents else ')'),
+        f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{B:g})',
+        f'(Board {B:g} x {B:g} x {T:g} mm, model scale {lay["scale"]:.3f})',
+    ])
+
+    # ================= op 1, T1: roughing + pin holes =================
+    prog.tool(T1, 'OPERATION 1 - T1 3.175mm FLAT: ROUGHING + PIN HOLES')
+    t_start = prog.minutes
+    drop1 = disk_dilate(h + T1['stock'], T1['R'] + T1['stock'])
+    zmin = drop1[h > -40].min()
+    levels = list(np.arange(-T1['stepdown'], zmin, -T1['stepdown'])) + [zmin]
+    lines = np.arange(Y0 + 2, B + 1e-9, T1['stepover'])
+    prev = 0.0
+    for L in levels:
+        for k, y in enumerate(lines):
+            row = drop1[iy(y)]
+            segs = segments(row < prev - 0.02)
+            for a, b in (segs if k % 2 == 0 else segs[::-1]):
+                pts = np.c_[gx[a:b], np.full(b - a, y), np.maximum(L, row[a:b])]
+                if k % 2:
+                    pts = pts[::-1]
+                pts = simplify(pts)
+                prog.path(pts, T1['feed'], T1['plunge'])
+                sim_line(pts, pflat)
+        prev = L
+    for px, py in half['pins']:
+        prog.helix_hole(px, py, lay['pin_d'], lay['pin_depth'], T1['R'], T1['plunge'])
+    t1 = prog.minutes - t_start
+
+    # ================= op 2, T2: finishing (+ vents) =================
+    prog.L += ['', '(===== TOOL CHANGE: remove T1 3.175mm flat, install T2 1.0mm ball =====)']
+    prog.tool(T2, 'OPERATION 2 - T2 1.0mm BALL: FINISHING' + (' + VENTS' if vents else ''))
+    t_start = prog.minutes
+    # ball drop-cutter, limited so the 1/8" shank above the reach never touches a wall
+    drop2 = np.maximum(ball_dilate(h, T2['r']), disk_dilate(h, T2['shankR']) - T2['reach'])
+    cutmask = disk_dilate((h < -0.02).astype(float), T2['r'] + 0.3) > 0.5
+    for v in vents:              # keep the raster off the shallow vent channels; they are traced below
+        for (xa, ya), (xb, yb) in zip(v[:-1], v[1:]):
+            near = ((GX >= min(xa, xb) - 1.0) & (GX <= max(xa, xb) + 1.0) &
+                    (GY >= min(ya, yb) - 1.0) & (GY <= max(ya, yb) + 1.0))
+            cutmask &= ~(near & (h > -0.6))
+    cutmask &= (GY <= B + 1e-6) & (h > -40)
+    so = T2['stepover']
+    for k, y in enumerate(np.arange(Y0 + 1, B + 1e-9, so)):          # pass 1: along X
+        i = iy(y)
+        for a, b in segments(cutmask[i]):
+            pts = np.c_[gx[a:b], np.full(b - a, y), drop2[i, a:b]]
+            if k % 2:
+                pts = pts[::-1]
+            pts = simplify(pts)
+            prog.path(pts, T2['feed'], T2['plunge'])
+            sim_line(pts, pball)
+    for k, x in enumerate(np.arange(X0 + 1, X1 - 1, so)):            # pass 2: along Y
+        j = ix(x)
+        for a, b in segments(cutmask[:, j]):
+            pts = np.c_[np.full(b - a, x), gy[a:b], drop2[a:b, j]]
+            if k % 2:
+                pts = pts[::-1]
+            pts = simplify(pts)
+            prog.path(pts, T2['feed'], T2['plunge'])
+            sim_line(pts, pball)
+    vz = -lay['vent_d']
+    for v in vents:              # each vent starts off the board edge and runs into the cavity
+        pts = np.c_[v, np.full(len(v), vz)]
+        prog.path(pts, T2['vent_feed'], T2['plunge'])
+        sim_line(np.clip(pts, [X0, Y0, -9], [X1 - RES, Y1 - RES, 9]), pball)
+    t2 = prog.minutes - t_start
+
+    nc = os.path.join(outdir, f'Mold_Half_{H}_complete.nc')
+    prog.finish(nc)
+
+    # ---------- verification against the target surface (+-1 cell tolerance at vertical walls) ----------
+    inside = (GY <= B) & (GX > X0 + 3) & (GX < X1 - 3) & (GY > Y0 + 3)
+    gouge = (minimum_filter(h, 3) - sim)[inside]
+    left = (sim - maximum_filter(h, 3))[inside & (h > -40)]
+    print(f'{os.path.basename(nc)}: {len(prog.L)} lines | T1 {t1:.1f} min, T2 {t2:.1f} min | '
+          f'max gouge {gouge.max():.3f} mm | material left 95% {np.percentile(left, 95):.3f}, max {left.max():.3f} mm')
+    np.savez_compressed(os.path.join(outdir, f'sim_{H}.npz'), h=h, sim=sim, gx=gx, gy=gy,
+                        t1=t1, t2=t2, gouge=gouge.max())
+
+
+if __name__ == '__main__':
+    main()

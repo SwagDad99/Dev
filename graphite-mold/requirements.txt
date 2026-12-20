@@ -1,0 +1,9 @@
+numpy
+scipy
+trimesh
+manifold3d
+networkx
+rtree
+matplotlib
+lxml        # 3MF input
+embreex     # optional: much faster ray casting in heights.py
