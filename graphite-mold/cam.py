@@ -14,7 +14,7 @@ Reads OUTDIR/Mold_Half_<H>.stl and OUTDIR/layout.json (from build_mold.py) and w
   OUTDIR/sim_<H>.npz   target and simulated surfaces, for preview.py
 
 WCS: X0 Y0 = front-left corner of the board, Z0 = top face of the board.
-The pour edge (sprue) is the back edge, Y = board size.
+The pour edge (sprue) is the back edge, Y = board depth.
 """
 import argparse
 import json
@@ -89,6 +89,11 @@ def simplify(pts, tol=0.003):
     return pts[keep]
 
 
+def num(v):
+    """Format a coordinate to 3 decimals without printing -0.000."""
+    return f'{round(float(v), 3) + 0.0:.3f}'
+
+
 class Program:
     """Accumulates G-code and a rough run-time estimate."""
 
@@ -111,7 +116,7 @@ class Program:
         for i, (k, v) in enumerate(zip('XYZ', (x, y, z))):
             if v is not None:
                 p[i] = v
-                w.append(f'{k}{v:.3f}')
+                w.append(f'{k}{num(v)}')
         self.minutes += np.linalg.norm(p - self.pos) / 3000
         self.pos = p
         self.L.append('G0 ' + ' '.join(w))
@@ -120,7 +125,7 @@ class Program:
         p = np.array([x, y, z])
         self.minutes += np.linalg.norm(p - self.pos) / f
         self.pos = p
-        self.L.append(f'G1 X{x:.3f} Y{y:.3f} Z{z:.3f} F{f:.0f}')
+        self.L.append(f'G1 X{num(x)} Y{num(y)} Z{num(z)} F{f:.0f}')
 
     def path(self, pts, f, plunge):
         x, y, z = pts[0]
@@ -143,9 +148,9 @@ class Program:
         z = 0.0
         while z > -depth + 1e-9:
             z = max(z - HELIX_PITCH, -depth)
-            self.L.append(f'G2 X{px + hr:.3f} Y{py:.3f} Z{z:.3f} I{-hr:.3f} J0 F{f}')
+            self.L.append(f'G2 X{num(px + hr)} Y{num(py)} Z{num(z)} I{num(-hr)} J0 F{f}')
             self.minutes += np.hypot(2 * np.pi * hr, HELIX_PITCH) / f
-        self.L.append(f'G2 X{px + hr:.3f} Y{py:.3f} I{-hr:.3f} J0 F{f}')   # clean-up circle at depth
+        self.L.append(f'G2 X{num(px + hr)} Y{num(py)} I{num(-hr)} J0 F{f}')   # clean-up circle at depth
         self.minutes += 2 * np.pi * hr / f
         self.feed(px, py, -depth, f)
         self.rapid(z=SAFE)
@@ -168,10 +173,10 @@ def main():
     T2['reach'] = args.reach
     lay = json.load(open(os.path.join(outdir, 'layout.json')))
     half = lay['halves'][H]
-    B, T = lay['board'], lay['thickness']
+    BX, BY, T = lay['board_x'], lay['board_y'], lay['thickness']
     X0, X1, Y0, Y1 = lay['region']
     if H == 'B':                                  # half B is mirrored in X
-        X0, X1 = B - X1, B - X0
+        X0, X1 = BX - X1, BX - X0
 
     # ---------- target heightmap (Z relative to the board top; -50 = off the board) ----------
     mesh = trimesh.load(os.path.join(outdir, f'Mold_Half_{H}.stl'))
@@ -183,8 +188,8 @@ def main():
     h = np.full(GX.size, -50.0)
     h[ri] = loc[:, 2] - T
     h = h.reshape(GX.shape)
-    h[GY > B + 1e-6] = -50.0
-    h[(GX < 0) | (GX > B)] = -50.0
+    h[GY > BY + 1e-6] = -50.0
+    h[(GX < 0) | (GX > BX)] = -50.0
 
     ix = lambda x: int(round((x - X0) / RES))
     iy = lambda y: int(round((y - Y0) / RES))
@@ -223,8 +228,8 @@ def main():
         f'(Mold half {H} - complete job: 2 tools, 1 tool change)',
         f'(T1 = {T1["name"]} : roughing + alignment pin holes)',
         f'(T2 = {T2["name"]} : finishing' + (' + vents)' if vents else ')'),
-        f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{B:g})',
-        f'(Board {B:g} x {B:g} x {T:g} mm, model scale {lay["scale"]:.3f})',
+        f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{BY:g})',
+        f'(Board {BX:g} x {BY:g} x {T:g} mm, model scale {lay["scale"]:.3f})',
     ])
 
     # ================= op 1, T1: roughing + pin holes =================
@@ -233,7 +238,7 @@ def main():
     drop1 = disk_dilate(h + T1['stock'], T1['R'] + T1['stock'])
     zmin = drop1[h > -40].min()
     levels = list(np.arange(-T1['stepdown'], zmin, -T1['stepdown'])) + [zmin]
-    lines = np.arange(Y0 + 2, B + 1e-9, T1['stepover'])
+    lines = np.arange(Y0 + 2, BY + 1e-9, T1['stepover'])
     prev = 0.0
     for L in levels:
         for k, y in enumerate(lines):
@@ -257,15 +262,15 @@ def main():
     t_start = prog.minutes
     # ball drop-cutter, limited so the 1/8" shank above the reach never touches a wall
     drop2 = np.maximum(ball_dilate(h, T2['r']), disk_dilate(h, T2['shankR']) - T2['reach'])
-    cutmask = disk_dilate((h < -0.02).astype(float), T2['r'] + 0.3) > 0.5
+    cutmask = disk_dilate(((h < -0.02) & (h > -40)).astype(float), T2['r'] + 0.3) > 0.5   # not the off-board area
     for v in vents:              # keep the raster off the shallow vent channels; they are traced below
         for (xa, ya), (xb, yb) in zip(v[:-1], v[1:]):
             near = ((GX >= min(xa, xb) - 1.0) & (GX <= max(xa, xb) + 1.0) &
                     (GY >= min(ya, yb) - 1.0) & (GY <= max(ya, yb) + 1.0))
             cutmask &= ~(near & (h > -0.6))
-    cutmask &= (GY <= B + 1e-6) & (h > -40)
+    cutmask &= (GY <= BY + 1e-6) & (h > -40)
     so = T2['stepover']
-    for k, y in enumerate(np.arange(Y0 + 1, B + 1e-9, so)):          # pass 1: along X
+    for k, y in enumerate(np.arange(Y0 + 1, BY + 1e-9, so)):          # pass 1: along X
         i = iy(y)
         for a, b in segments(cutmask[i]):
             pts = np.c_[gx[a:b], np.full(b - a, y), drop2[i, a:b]]
@@ -294,7 +299,7 @@ def main():
     prog.finish(nc)
 
     # ---------- verification against the target surface (+-1 cell tolerance at vertical walls) ----------
-    inside = (GY <= B) & (GX > X0 + 3) & (GX < X1 - 3) & (GY > Y0 + 3)
+    inside = (GY <= BY) & (GX > X0 + 3) & (GX < X1 - 3) & (GY > Y0 + 3)
     gouge = (minimum_filter(h, 3) - sim)[inside]
     left = (sim - maximum_filter(h, 3))[inside & (h > -40)]
     print(f'{os.path.basename(nc)}: {len(prog.L)} lines | T1 {t1:.1f} min, T2 {t2:.1f} min | '

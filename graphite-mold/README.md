@@ -74,8 +74,28 @@ Steps one at a time:
 | `cam.py OUTDIR A\|B` | Toolpaths for one half, simulates the cut, and reports run time, gouges and material left. Option: `--reach` |
 | `check_nc.py FILE.nc ...` | Checks the tool calls and program end (exit code 1 on a problem) |
 | `preview.py OUTDIR` | Writes `OUTDIR/toolpath_preview.png` |
+| `stack_halves.py OUTDIR STOCK_X STOCK_Y` | Puts both halves on one piece of stock (see below) |
 
 Cutting speeds and step sizes are the `T1` / `T2` dictionaries at the top of `cam.py`.
+
+### Both halves from one piece of stock
+
+Make each half for half the stock, then place them with `stack_halves.py`. Example: a full-size
+2 oz 1911 (54.7 x 11 x 48.7 mm, poured through the grip) on a 115 x 140 x 13 mm block:
+
+```bash
+python3 heights.py "1911 - 2oz.3mf" out/heights.npz
+python3 build_mold.py out/heights.npz out --scale 1 --board-x 115 --board-y 70 --thickness 13 --ybase 58
+python3 cam.py out A && python3 cam.py out B
+python3 stack_halves.py out 115 140
+python3 check_nc.py out/Stock_Half_A.nc out/Stock_Half_B.nc
+```
+
+`Stock_Half_A.nc` cuts half A in the back 70 mm with its pour edge on the back of the stock;
+`Stock_Half_B.nc` cuts half B in the front 70 mm, turned 180 degrees, with its pour edge on the
+front. Both use X0 Y0 at the stock's front-left corner and Z0 on top, so run them one after the other
+without moving the stock, then cut the stock in two along Y = 70. `stock_layout.png` shows the layout.
+On a non-square board the pins stay 10 mm in from each corner, with the back-right one 10 mm lower.
 
 ## Carvera Air setup
 

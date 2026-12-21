@@ -8,7 +8,7 @@ Writes to OUTDIR:
   layout.json       scale, pins, vents and work region, read by cam.py
 
 Mold coordinates (both halves, as cut on the machine): X/Y across the board,
-X0 Y0 = front-left corner, Z0 = top face. The pour edge is the back edge (Y = BOARD).
+X0 Y0 = front-left corner, Z0 = top face. The pour edge is the back edge (Y = board depth).
 In the assembled mold the parting plane is Z=0, half A below, half B above.
 """
 import argparse
@@ -18,7 +18,10 @@ import numpy as np
 import trimesh
 from manifold3d import Manifold, Mesh
 
-PINS_A = [(10, 10), (90, 10), (10, 90), (90, 80)]   # one off-pattern: the halves only fit one way
+def pin_layout(bx, by, inset=10.0):
+    """Four pins in from the corners; the back-right one sits 10 mm lower so the halves only fit one way.
+    On the default 100 x 100 board: (10,10), (90,10), (10,90), (90,80)."""
+    return [(inset, inset), (bx - inset, inset), (inset, by - inset), (bx - inset, by - inset - 10)]
 
 
 def parse():
@@ -27,6 +30,8 @@ def parse():
     ap.add_argument('outdir')
     ap.add_argument('--scale', default='auto', help="model scale, or 'auto' = largest 0.05 step that fits (default)")
     ap.add_argument('--board', type=float, default=100.0, help='square board size, mm (default 100)')
+    ap.add_argument('--board-x', type=float, help='board width (X) if not square, mm')
+    ap.add_argument('--board-y', type=float, help='board depth (Y, toward the pour edge) if not square, mm')
     ap.add_argument('--thickness', type=float, default=7.9, help='thickness of each half, mm (default 7.9)')
     ap.add_argument('--min-floor', type=float, default=1.8, help='material left under the cavity, mm (default 1.8)')
     ap.add_argument('--ybase', type=float, default=68.0, help='Y of the part base, toward the pour edge (default 68)')
@@ -96,7 +101,8 @@ def main():
     hf = np.load(a.heights)
     xs, zs, yc = hf['xs'], hf['zs'], float(hf['yc'])
     hit = np.isfinite(hf['ymax']) & np.isfinite(hf['ymin'])
-    B, T = a.board, a.thickness
+    BX, BY, T = a.board_x or a.board, a.board_y or a.board, a.thickness
+    PINS_A = pin_layout(BX, BY)
     halfdepth = max(np.nanmax(yc - hf['ymin']), np.nanmax(hf['ymax'] - yc))
 
     cols = np.where(hit.any(0))[0]
@@ -105,7 +111,7 @@ def main():
     zspan = zs[rows[-1]] - zs[rows[0]]
     if a.scale == 'auto':
         fit = min((T - a.min_floor) / halfdepth,              # cavity depth vs. board thickness
-                  (B - 2 * 20) / xspan,                       # stay inside the pin holes / vents
+                  (BX - 2 * 20) / xspan,                       # stay inside the pin holes / vents
                   (a.ybase - 20) / zspan, 1.0)
         S = np.floor(fit / 0.05 + 1e-9) * 0.05
     else:
@@ -113,7 +119,7 @@ def main():
     print(f'scale {S:.3f}  (part {xspan:.1f} x {zspan:.1f} mm, half depth {halfdepth:.2f} mm at full size)')
 
     xm = (xs[cols[0]] + xs[cols[-1]]) / 2
-    MX = B / 2 + S * (xs - xm)                 # mold X per column
+    MX = BX / 2 + S * (xs - xm)                 # mold X per column
     MY = a.ybase - S * zs                      # mold Y per row (part base at ybase)
     dA = np.nan_to_num(S * (yc - hf['ymin']), nan=0.0)
     dB = np.nan_to_num(S * (hf['ymax'] - yc), nan=0.0)
@@ -130,9 +136,9 @@ def main():
     print('feet (mold X):', [(round(float(l), 1), round(float(r), 1)) for l, r in feet])
 
     # --- gating, symmetric about the parting plane (cut into both halves) ---
-    cx = B / 2
+    cx = BX / 2
     ry0, ry1 = a.ybase + 4, a.ybase + 8
-    gating = [cone_y(a.ybase + 6, B + 0.5, 3.0, 6.5, cx),                          # tapered sprue / pour cup
+    gating = [cone_y(a.ybase + 6, BY + 0.5, 3.0, 6.5, cx),                          # tapered sprue / pour cup
               box(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1, -2.5, 2.5)]  # runner bar
     gating += [box(g - 2, g + 2, a.ybase - 0.6, ry0 + 0.5, -1.25, 1.25) for g in gate_x]  # gates
     gating = union(gating)
@@ -148,9 +154,9 @@ def main():
     vlx = min(feet[0][0] - 5.0, cx - sprue_clear)
     vrx = max(feet[-1][1] + 5.0, cx + sprue_clear)
     vents = [[(-2.0, ly), (lx + 0.5, ly)],                       # left tip -> left edge
-             [(B + 2.0, ry), (rx - 0.5, ry)],                    # right tip -> right edge
-             [(vlx, B + 2.0), (vlx, vy), (feet[0][0] + 0.4, vy)],    # outer left foot -> pour edge
-             [(vrx, B + 2.0), (vrx, vy), (feet[-1][1] - 0.4, vy)]]   # outer right foot -> pour edge
+             [(BX + 2.0, ry), (rx - 0.5, ry)],                    # right tip -> right edge
+             [(vlx, BY + 2.0), (vlx, vy), (feet[0][0] + 0.4, vy)],    # outer left foot -> pour edge
+             [(vrx, BY + 2.0), (vrx, vy), (feet[-1][1] - 0.4, vy)]]   # outer right foot -> pour edge
     hv = a.vent_w / 2
     vbars = []
     for v in vents:
@@ -162,15 +168,15 @@ def main():
     pinsA = union([cyl_z(x, y, pr, -a.pin_depth, 0.5) for x, y in PINS_A])
     pinsB = union([cyl_z(x, y, pr, -0.5, a.pin_depth) for x, y in PINS_A])
 
-    A = box(0, B, 0, B, -T, 0) - heightfield_solid(MX, MY, dA, +1) - gating - vent_solid - pinsA
-    Bh = box(0, B, 0, B, 0, T) - heightfield_solid(MX, MY, dB, -1) - gating - pinsB
+    A = box(0, BX, 0, BY, -T, 0) - heightfield_solid(MX, MY, dA, +1) - gating - vent_solid - pinsA
+    Bh = box(0, BX, 0, BY, 0, T) - heightfield_solid(MX, MY, dB, -1) - gating - pinsB
 
     os.makedirs(a.outdir, exist_ok=True)
     ma = to_trimesh(A)
     ma.apply_translation([0, 0, T])                                     # parting face up at Z = T
     mb = to_trimesh(Bh)
     mb.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [0, 1, 0]))
-    mb.apply_translation([B, 0, T])                                     # flipped: parting face up, X mirrored
+    mb.apply_translation([BX, 0, T])                                     # flipped: parting face up, X mirrored
     for name, mesh in [('Mold_Half_A', ma), ('Mold_Half_B', mb)]:
         mesh.export(os.path.join(a.outdir, f'{name}.stl'))
         print(f'{name}.stl  bounds {mesh.bounds.round(2).tolist()}  watertight {mesh.is_watertight}')
@@ -179,18 +185,18 @@ def main():
     x_lo = min(MX[cols[0]], cx - 7) - 4
     x_hi = max(MX[cols[-1]], cx + 7) + 4
     y_lo = a.ybase - S * zs[rows[-1]] - 4
-    mirror = lambda pts: [[B - x, y] for x, y in pts]
+    mirror = lambda pts: [[BX - x, y] for x, y in pts]
     layout = dict(
-        scale=float(S), board=B, thickness=T, ybase=a.ybase,
+        scale=float(S), board_x=BX, board_y=BY, thickness=T, ybase=a.ybase,
         pin_d=a.pin_d, pin_depth=a.pin_depth, vent_w=a.vent_w, vent_d=a.vent_d,
-        region=[float(max(x_lo, -1)), float(min(x_hi, B + 1)), float(max(y_lo, 0)), B + 3.0],
+        region=[float(max(x_lo, -1)), float(min(x_hi, BX + 1)), float(max(y_lo, 0)), BY + 3.0],
         halves=dict(A=dict(pins=[list(p) for p in PINS_A], vents=[[list(map(float, p)) for p in v] for v in vents]),
                     B=dict(pins=mirror(PINS_A), vents=[])),
         gates_x=[float(g) for g in gate_x], tips=[[float(lx), float(ly)], [float(rx), float(ry)]],
     )
     with open(os.path.join(a.outdir, 'layout.json'), 'w') as f:
         json.dump(layout, f, indent=2)
-    print('pins A', PINS_A, '| gates X', [round(float(g), 1) for g in gate_x],
+    print('pins A', [tuple(map(float, p)) for p in PINS_A], '| gates X', [round(float(g), 1) for g in gate_x],
           '| tips', [(round(float(lx), 1), round(float(ly), 1)), (round(float(rx), 1), round(float(ry), 1))])
 
 
