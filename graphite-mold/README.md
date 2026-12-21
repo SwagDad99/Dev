@@ -75,6 +75,7 @@ Steps one at a time:
 | `check_nc.py FILE.nc ...` | Checks the tool calls and program end (exit code 1 on a problem) |
 | `preview.py OUTDIR` | Writes `OUTDIR/toolpath_preview.png` |
 | `stack_halves.py OUTDIR STOCK_X STOCK_Y` | Puts both halves on one piece of stock (see below) |
+| `texture.py HEIGHTS.npz OUT.npz --panel ...` | Adds checkering to a panel (e.g. double-diamond grips) before `build_mold.py` |
 | `place_halves.py OUTDIR STOCK_X STOCK_Y SLOT...` | Places any number of halves on the stock, turned in 90 degree steps |
 
 Cutting speeds and step sizes are the `T1` / `T2` dictionaries at the top of `cam.py`.
@@ -102,6 +103,9 @@ Two full 1911 sets on a 4.5 x 5.5 x 0.5 in block (the slicer had the gun tilted 
 
 ```bash
 python3 heights.py "1911 - 2oz.3mf" out/heights.npz --rotate-y 14
+# double-diamond checkering on both grip panels (0.9 mm pitch, 0.25 mm deep: what the 1 mm ball can form)
+python3 texture.py out/heights.npz out/heights.npz --panel 117.9 -12.7 12.9 4.7 13.6 \
+        --keep-diamond 0 10.95 4.6 6.6 --keep-diamond 0 -10.6 4.6 6.6 --keep-circle 0.91 -0.82 2.7
 python3 build_mold.py out/heights.npz out --scale 1 --board-x 66 --board-y 55 --thickness 12.7 \
         --ybase 43.5 --pins auto --base-band 3
 python3 cam.py out A && python3 cam.py out B
