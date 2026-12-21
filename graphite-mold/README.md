@@ -75,7 +75,7 @@ Steps one at a time:
 | `check_nc.py FILE.nc ...` | Checks the tool calls and program end (exit code 1 on a problem) |
 | `preview.py OUTDIR` | Writes `OUTDIR/toolpath_preview.png` |
 | `stack_halves.py OUTDIR STOCK_X STOCK_Y` | Puts both halves on one piece of stock (see below) |
-| `texture.py HEIGHTS.npz OUT.npz --panel ...` | Adds checkering to a panel (e.g. double-diamond grips) before `build_mold.py` |
+| `texture.py HEIGHTS.npz OUT.npz --panel ... --logo IMG CX CZ HEIGHT` | Adds checkering to a panel (e.g. double-diamond grips) and/or a raised logo before `build_mold.py` |
 | `place_halves.py OUTDIR STOCK_X STOCK_Y SLOT...` | Places any number of halves on the stock, turned in 90 degree steps |
 
 Cutting speeds and step sizes are the `T1` / `T2` dictionaries at the top of `cam.py`.

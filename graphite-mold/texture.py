@@ -17,6 +17,14 @@ gets ridges there and inverted-pyramid pits in between).
   --border 0.5                       smooth margin left inside the panel edge, mm
   --sides AB                         which sides of the part to texture
   --preview PNG                      write a picture of the textured panel
+
+Logo (e.g. the SwagDad gnome), raised on the casting like the coin relief:
+  --logo IMG CX CZ HEIGHT            image on black, centred at CX, CZ (model mm), HEIGHT mm tall
+  --logo-angle 0                     tilt, degrees (positive leans the top toward +X, as --panel)
+  --logo-base 0.15 --logo-tone 0.25  silhouette raised BASE mm, light areas up to BASE+TONE more
+  --logo-side A                      one side only; side B is mirrored so it reads right on the casting
+  --logo-clear 0.6                   smooth margin around the logo where the checkering is left out
+The panel is optional, so a logo can go anywhere (e.g. the flat of the slide).
 """
 import argparse
 import numpy as np
@@ -26,7 +34,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('heights')
     ap.add_argument('out')
-    ap.add_argument('--panel', nargs=5, type=float, required=True, metavar=('CX', 'CZ', 'ANGLE', 'HALF_W', 'HALF_L'))
+    ap.add_argument('--panel', nargs=5, type=float, metavar=('CX', 'CZ', 'ANGLE', 'HALF_W', 'HALF_L'))
     ap.add_argument('--corner', type=float, default=1.5, help='panel corner radius, mm')
     ap.add_argument('--keep-diamond', nargs=4, type=float, action='append', default=[], metavar=('U', 'V', 'HW', 'HL'))
     ap.add_argument('--keep-circle', nargs=3, type=float, action='append', default=[], metavar=('U', 'V', 'R'))
@@ -36,11 +44,30 @@ def main():
     ap.add_argument('--border', type=float, default=0.5)
     ap.add_argument('--sides', default='AB')
     ap.add_argument('--preview')
+    ap.add_argument('--logo', nargs=4, metavar=('IMG', 'CX', 'CZ', 'HEIGHT'))
+    ap.add_argument('--logo-angle', type=float, default=0.0)
+    ap.add_argument('--logo-base', type=float, default=0.15)
+    ap.add_argument('--logo-tone', type=float, default=0.25)
+    ap.add_argument('--logo-side', default='A')
+    ap.add_argument('--logo-clear', type=float, default=0.6)
     a = ap.parse_args()
+    if not a.panel and not a.logo:
+        ap.error('give --panel and/or --logo')
 
     hf = dict(np.load(a.heights))
     xs, zs = hf['xs'], hf['zs']
     X, Z = np.meshgrid(xs, zs)
+    yc = float(hf['yc'])
+    raise_ = None
+    if a.logo:
+        raise_, logo_mask = logo_relief(a, X, Z)
+        print(f'logo {a.logo[0]}: {a.logo[3]} mm tall on side {a.logo_side}, '
+              f'{logo_mask.sum() * (xs[1] - xs[0]) * (zs[1] - zs[0]):.0f} mm2')
+    if not a.panel:
+        apply(hf, None, raise_, a, yc)
+        np.savez(a.out, **hf)
+        preview(a, hf, xs, zs, yc, float(a.logo[1]), float(a.logo[2]), float(a.logo[3]) * 0.8)
+        return
     cx, cz, ang, hw, hl = a.panel
     t = np.radians(ang)
     # panel frame: v along the panel's long axis (tilted by ANGLE from +Z toward +X), u across it
@@ -54,6 +81,10 @@ def main():
         keep |= np.abs(u - du) / dhw + np.abs(v - dv) / dhl <= 1
     for du, dv, dr in a.keep_circle:
         keep |= np.hypot(u - du, v - dv) <= dr
+    if a.logo:
+        from scipy.ndimage import binary_dilation
+        cl = max(1, int(round(a.logo_clear / (xs[1] - xs[0]))))
+        keep |= binary_dilation(logo_mask, iterations=cl)
     mask = inside & ~keep
 
     g = np.radians(a.angle_lines)
@@ -63,23 +94,73 @@ def main():
     lower = a.depth * (1 - np.minimum(tri(p1), tri(p2)))         # 0 at pyramid tips, DEPTH in the grooves
     lower = np.where(mask, lower, 0.0)
 
-    yc = float(hf['yc'])
-    for side in a.sides.upper():
-        if side == 'A':   # A side surface is ymin: lowering the surface = moving it toward the centre
-            hf['ymin'] = np.where(np.isfinite(hf['ymin']), np.minimum(hf['ymin'] + lower, yc), hf['ymin'])
-        else:
-            hf['ymax'] = np.where(np.isfinite(hf['ymax']), np.maximum(hf['ymax'] - lower, yc), hf['ymax'])
+    apply(hf, lower, raise_, a, yc)
     np.savez(a.out, **hf)
     print(f'checkered {mask.sum() * (xs[1] - xs[0]) * (zs[1] - zs[0]):.0f} mm2 per side on side(s) {a.sides}, '
           f'pitch {a.pitch} mm, depth {a.depth} mm')
+    preview(a, hf, xs, zs, yc, cx, cz, hl + 3)
 
+
+def apply(hf, lower, raise_, a, yc):
+    """Move the part surface: LOWER (checkering) toward the centre on a.sides, RAISE_ (logo) outward on a.logo_side."""
+    for side in 'AB':
+        off = np.zeros_like(hf['ymin'])
+        if lower is not None and side in a.sides.upper():
+            off -= lower
+        if raise_ is not None and side == a.logo_side.upper():
+            off += raise_[side]
+        if not off.any():
+            continue
+        if side == 'A':   # A side surface is ymin: outward is -Y
+            hf['ymin'] = np.where(np.isfinite(hf['ymin']), np.minimum(hf['ymin'] - off, yc), hf['ymin'])
+        else:
+            hf['ymax'] = np.where(np.isfinite(hf['ymax']), np.maximum(hf['ymax'] + off, yc), hf['ymax'])
+
+
+def logo_relief(a, X, Z):
+    """Height (mm, outward) of the logo on the grid, for each side, and its footprint."""
+    from PIL import Image
+    from scipy import ndimage as ndi
+    img, cx, cz, height = a.logo[0], float(a.logo[1]), float(a.logo[2]), float(a.logo[3])
+    g = np.asarray(Image.open(img).convert('L'), np.float32)
+    # silhouette: everything that is not the black background touching the image border
+    dark = g < 14
+    lab, _ = ndi.label(dark)
+    bg = np.setdiff1d(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])), [0])
+    sil = ~np.isin(lab, bg)
+    sil = ndi.binary_opening(ndi.binary_closing(sil, np.ones((5, 5))), np.ones((5, 5)))
+    sil = ndi.binary_fill_holes(sil)
+    ys, xs_ = np.nonzero(sil)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs_.min(), xs_.max()
+    lum = np.clip((ndi.gaussian_filter(g / 255.0, 1.6) - 0.02) / 0.9, 0, 1) ** 0.8
+    rel = np.where(sil, a.logo_base + a.logo_tone * lum, 0.0)
+    mm_per_px = height / (y1 - y0)
+    icx, icy = (x0 + x1) / 2, (y0 + y1) / 2
+    t = np.radians(a.logo_angle)
+    out, foot = {}, None
+    for side, mirror in (('A', 1), ('B', -1)):
+        # grid point -> logo frame (mm, image right / up), then -> image pixel
+        du = ((X - cx) * np.cos(t) - (Z - cz) * np.sin(t)) * mirror
+        dv = (X - cx) * np.sin(t) + (Z - cz) * np.cos(t)
+        col = icx + du / mm_per_px
+        row = icy - dv / mm_per_px
+        # average the image over a grid cell so small features are not aliased
+        step = (X[0, 1] - X[0, 0]) / mm_per_px
+        sm = ndi.uniform_filter(rel, max(1, int(round(step))))
+        out[side] = ndi.map_coordinates(sm, [row, col], order=1, cval=0.0)
+        if side == a.logo_side.upper():
+            foot = ndi.map_coordinates(sil.astype(np.float32), [row, col], order=1, cval=0.0) > 0.5
+    return out, foot
+
+
+def preview(a, hf, xs, zs, yc, cx, cz, half):
     if a.preview:
         import matplotlib
         matplotlib.use('Agg')
         import matplotlib.pyplot as plt
         from matplotlib.colors import LightSource
-        sel_x = np.abs(xs - cx) < hl + 3
-        sel_z = np.abs(zs - cz) < hl + 3
+        sel_x = np.abs(xs - cx) < half
+        sel_z = np.abs(zs - cz) < half
         fig, ax = plt.subplots(1, len(a.sides), figsize=(6 * len(a.sides), 8), squeeze=False)
         for k, side in enumerate(a.sides.upper()):
             d = (yc - hf['ymin']) if side == 'A' else (hf['ymax'] - yc)
@@ -87,7 +168,7 @@ def main():
             dd = np.nan_to_num(d, nan=np.nanmin(d))
             rgb = LightSource(315, 40).shade(dd, cmap=plt.cm.Greys_r, vert_exag=3, blend_mode='soft')
             ax[0, k].imshow(rgb, origin='lower', extent=[xs[sel_x][0], xs[sel_x][-1], zs[sel_z][0], zs[sel_z][-1]])
-            ax[0, k].set_title(f'side {side}: part surface with checkering')
+            ax[0, k].set_title(f'side {side}: part surface')
         plt.savefig(a.preview, dpi=90, bbox_inches='tight')
         print('wrote', a.preview)
 
