@@ -38,13 +38,15 @@ def parse():
     ap.add_argument('--pins', choices=['corners', 'auto'], default='corners',
                     help="corners: 4 pins near the board corners (default); auto: 4 pins spread out in the free "
                          "space around the part, for blocks cut as small as the part allows")
+    ap.add_argument('--pins-from', help='reuse the half-A pin positions from an earlier layout.json, '
+                                       'so halves already cut still line up')
     ap.add_argument('--pin-wall', type=float, default=2.5, help='--pins auto: wood/graphite kept around each pin hole, mm')
     ap.add_argument('--pin-inset', type=float, default=10.0, help='pin centres this far in from the board edges, mm (default 10)')
     ap.add_argument('--base-band', type=float, default=0.6,
                     help='how far up from the lowest point counts as the base the gates feed, mm (default 0.6); '
                          'raise it for a slanted base')
-    ap.add_argument('--pin-d', type=float, default=4.0, help='alignment pin hole diameter, mm (default 4.0)')
-    ap.add_argument('--pin-depth', type=float, default=5.0, help='alignment pin hole depth, mm (default 5.0)')
+    ap.add_argument('--pin-d', type=float, default=4.1, help='alignment pin hole diameter, mm (default 4.1: 4 mm pins slide in)')
+    ap.add_argument('--pin-depth', type=float, default=10.0, help='alignment pin hole depth, mm (default 10: half of a 20 mm pin)')
     ap.add_argument('--vent-w', type=float, default=1.2, help='vent width, mm (default 1.2)')
     ap.add_argument('--vent-d', type=float, default=0.4, help='vent depth, mm (default 0.4)')
     return ap.parse_args()
@@ -215,7 +217,9 @@ def main():
             vbars.append(box(min(xa, xb) - hv, max(xa, xb) + hv, min(ya, yb) - hv, max(ya, yb) + hv, -a.vent_d, 0.5))
     vent_solid = union(vbars)
 
-    if a.pins == 'auto':
+    if a.pins_from:
+        PINS_A = [tuple(p) for p in json.load(open(a.pins_from))['halves']['A']['pins']]
+    elif a.pins == 'auto':
         PINS_A = auto_pins(BX, BY, MX, MY, (dA > 0) | (dB > 0), a, cx, ry0, ry1, gate_x, vents)
 
     pr = a.pin_d / 2
