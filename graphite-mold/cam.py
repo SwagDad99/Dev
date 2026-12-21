@@ -26,12 +26,30 @@ from scipy.ndimage import maximum_filter1d, minimum_filter, maximum_filter
 RES = 0.05                       # heightmap grid, mm
 SAFE, CLEAR = 3.0, 1.0           # rapid height / retract height above the board top
 
-# Tools and cutting data: starting points for laminate / HDF. For graphite see README.
-T1 = dict(n=1, name='3.175mm 1/8in 2-flute flat end mill', R=3.175 / 2, rpm=10000, feed=800, plunge=250,
-          stepdown=0.6, stepover=1.2, stock=0.15)
-T2 = dict(n=2, name='1.0mm ball end mill, 1/8in shank, 3mm+ reach', r=0.5, reach=3.0, shankR=3.175 / 2,
-          rpm=10000, feed=800, plunge=200, stepover=0.18, vent_feed=300)
-HELIX_PITCH = 0.3
+# Machine rules carried over from the challenge-coin work on the same Carvera Air:
+#  * never plunge straight into material: every entry ramps in at RAMP_DEG or shallower
+#    (the coin files ramp 0.1 mm over 3 mm, about 2 degrees); pin holes are helical at the same angle
+#  * start each tool with a G0 Z10 safe lift before the first X/Y move
+#  * cautious, material-specific depth of cut and feeds; tools named by the rack number in the library
+RAMP_DEG = 2.0
+SAFE_START = 10.0
+
+# Tools and cutting data per material. Library numbers are Don's tool-rack numbers.
+#   #101  1/8in flat end, 2 flute, carbide, 3/8in flute
+#   #206  Makera 1 mm ball nose, 2 flute, 1/8in shank, 4 mm flute (#202, 1 mm ball for metal, 3 mm flute, also fits)
+PROFILES = {
+    'wood': dict(
+        T1=dict(n=1, lib='101', name='1/8in 3.175mm flat end 2FL carbide', R=3.175 / 2, rpm=10000, feed=800,
+                plunge=300, stepdown=0.5, stepover=1.2, stock=0.15),
+        T2=dict(n=2, lib='206', name='1mm ball nose 2FL, 4mm flute', r=0.5, reach=3.0, shankR=3.175 / 2,
+                rpm=10000, feed=600, plunge=200, stepover=0.18, vent_feed=300)),
+    'graphite': dict(   # first-try values, more cautious than wood until a graphite test cut says otherwise
+        T1=dict(n=1, lib='101', name='1/8in 3.175mm flat end 2FL carbide', R=3.175 / 2, rpm=12000, feed=600,
+                plunge=200, stepdown=0.3, stepover=1.0, stock=0.15),
+        T2=dict(n=2, lib='206', name='1mm ball nose 2FL, 4mm flute', r=0.5, reach=3.0, shankR=3.175 / 2,
+                rpm=12000, feed=500, plunge=150, stepover=0.15, vent_feed=250)),
+}
+T1, T2 = dict(PROFILES['wood']['T1']), dict(PROFILES['wood']['T2'])
 
 
 def shift(a, dy, dx, fill):
@@ -100,15 +118,16 @@ class Program:
     def __init__(self, header):
         self.L = list(header) + ['G21', 'G90', 'G94', 'G17']
         self.minutes = 0.0
+        self.straight_entries = 0
         self.pos = np.array([0.0, 0.0, SAFE])
 
     def tool(self, t, banner):
-        self.L += ['', f'(===== {banner} =====)', f'(T{t["n"]}: {t["name"]})']
+        self.L += ['', f'(===== {banner} =====)', f'(T{t["n"]} = library #{t["lib"]}: {t["name"]})']
         if t['n'] != 1:
             self.rapid(z=SAFE)
             self.L.append('M5')
         self.L += [f'M6 T{t["n"]}', f'M3 S{t["rpm"]}', 'G4 S3']
-        self.rapid(z=SAFE)
+        self.rapid(z=SAFE_START)
 
     def rapid(self, x=None, y=None, z=None):
         p = self.pos.copy()
@@ -127,17 +146,60 @@ class Program:
         self.pos = p
         self.L.append(f'G1 X{num(x)} Y{num(y)} Z{num(z)} F{f:.0f}')
 
-    def path(self, pts, f, plunge):
+    def path(self, pts, f, plunge, top=None):
+        """Cut along pts. `top(x, y)` gives the material height at a point; where the start is buried,
+        the tool ramps in along the path at RAMP_DEG (back and forth on short stretches), comes back
+        along the ramp at full depth to clear the wedge, then cuts."""
         x, y, z = pts[0]
         if np.hypot(*(self.pos[:2] - [x, y])) > 1e-6 or self.pos[2] < z:
             if self.pos[2] < CLEAR:          # nothing stands above Z0, so hop at CLEAR
                 self.rapid(z=CLEAR)
             self.rapid(x, y)
             self.rapid(z=CLEAR)
-        self.feed(x, y, z, plunge)
+        ztop = top(x, y) if top else z
+        if ztop > z + 0.01:
+            self.feed(x, y, min(ztop, CLEAR), plunge)              # down to the material surface
+            self.ramp_in(pts, ztop, plunge)
+        else:
+            self.feed(x, y, z, plunge)
         for x, y, z in pts[1:]:
             self.feed(x, y, z, f)
         self.rapid(z=CLEAR)
+
+    def ramp_in(self, pts, ztop, f):
+        slope = np.tan(np.radians(RAMP_DEG))
+        seg = np.linalg.norm(np.diff(pts[:, :2], axis=0), axis=1)
+        s = np.r_[0, np.cumsum(seg)]
+        total = s[-1]
+        if total < 0.3:                          # no room to ramp (tool-sized pocket): slow straight entry
+            self.feed(*pts[0], f / 2)
+            self.straight_entries += 1
+            return
+        need = (ztop - pts[:, 2].min()) / slope       # ramp length to reach the deepest point
+        if total >= need:
+            # ramp forward until at depth, then come back along the ramp at full depth
+            k = int(np.searchsorted(s, need)) if need < total else len(pts) - 1
+            for i in range(1, k + 1):
+                self.feed(pts[i][0], pts[i][1], max(ztop - slope * s[i], pts[i][2]), f)
+            for i in range(k - 1, -1, -1):
+                self.feed(*pts[i], f)
+            return
+        zc, legs, forward = ztop, 0, True             # short stretch: back and forth at the same slope
+        while zc > pts[:, 2].min() and legs < 40:
+            order = range(1, len(pts)) if forward else range(len(pts) - 2, -1, -1)
+            prev = 0 if forward else len(pts) - 1
+            for i in order:
+                zc -= slope * abs(s[i] - s[prev])
+                self.feed(pts[i][0], pts[i][1], max(zc, pts[i][2]), f)
+                prev = i
+            legs += 1
+            forward = not forward
+        if not forward:                               # ended at the far end: come back at full depth
+            for i in range(len(pts) - 2, -1, -1):
+                self.feed(*pts[i], f)
+        if zc > pts[:, 2].min():
+            self.feed(*pts[0], f / 2)
+            self.straight_entries += 1
 
     def helix_hole(self, px, py, d, depth, R, f):
         hr = (d - 2 * R) / 2
@@ -146,10 +208,11 @@ class Program:
         self.rapid(z=CLEAR)
         self.feed(px + hr, py, 0.0, f)
         z = 0.0
+        pitch = 2 * np.pi * hr * np.tan(np.radians(RAMP_DEG))      # helix at the ramp angle
         while z > -depth + 1e-9:
-            z = max(z - HELIX_PITCH, -depth)
+            z = max(z - pitch, -depth)
             self.L.append(f'G2 X{num(px + hr)} Y{num(py)} Z{num(z)} I{num(-hr)} J0 F{f}')
-            self.minutes += np.hypot(2 * np.pi * hr, HELIX_PITCH) / f
+            self.minutes += np.hypot(2 * np.pi * hr, pitch) / f
         self.L.append(f'G2 X{num(px + hr)} Y{num(py)} I{num(-hr)} J0 F{f}')   # clean-up circle at depth
         self.minutes += 2 * np.pi * hr / f
         self.feed(px, py, -depth, f)
@@ -167,9 +230,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('outdir')
     ap.add_argument('half', choices=['A', 'B', 'a', 'b'])
+    ap.add_argument('--material', choices=sorted(PROFILES), default='wood',
+                    help='cutting data profile (default wood); also written into the file header')
+    ap.add_argument('--out', help='output file name (default Mold_Half_<H>_complete.nc)')
     ap.add_argument('--reach', type=float, default=T2['reach'], help='T2 reach below the shank, mm (default 3.0)')
     args = ap.parse_args()
     outdir, H = args.outdir, args.half.upper()
+    T1.update(PROFILES[args.material]['T1'])
+    T2.update(PROFILES[args.material]['T2'])
     T2['reach'] = args.reach
     lay = json.load(open(os.path.join(outdir, 'layout.json')))
     half = lay['halves'][H]
@@ -224,12 +292,23 @@ def main():
             for t in np.linspace(0, 1, n + 1):
                 stamp(*(a + (b - a) * t), prof)
 
+    def top(x, y):
+        """Material height under the tool centre right now (simulated), -inf off the board."""
+        if x < 0 or x > BX or y < 0 or y > BY:
+            return -np.inf
+        i, j = iy(y), ix(x)
+        if 0 <= i < sim.shape[0] and 0 <= j < sim.shape[1]:
+            return float(sim[i, j])
+        return 0.0
+
     pflat, pball = profile_flat(T1['R']), profile_ball(T2['r'])
     vents = [np.array(v, float) for v in half['vents']]
     prog = Program([
-        f'(Mold half {H} - complete job: 2 tools, 1 tool change)',
-        f'(T1 = {T1["name"]} : roughing + alignment pin holes)',
-        f'(T2 = {T2["name"]} : finishing' + (' + vents)' if vents else ')'),
+        f'(Mold half {H} - complete job: 2 tools, 1 tool change. Material: {args.material.upper()})',
+        '(TOOLS - library rack numbers:)',
+        f'(  T1 = #{T1["lib"]} {T1["name"]} : roughing + alignment pin holes)',
+        f'(  T2 = #{T2["lib"]} {T2["name"]} : finishing' + (' + vents)' if vents else ')'),
+        f'(Entries ramp at {RAMP_DEG:g} deg max, pin holes helical. Auto Leveling off, probe Z0 on the top face.)',
         f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{BY:g})',
         f'(Board {BX:g} x {BY:g} x {T:g} mm, model scale {lay["scale"]:.3f})',
     ])
@@ -251,7 +330,7 @@ def main():
                 if k % 2:
                     pts = pts[::-1]
                 pts = simplify(pts)
-                prog.path(pts, T1['feed'], T1['plunge'])
+                prog.path(pts, T1['feed'], T1['plunge'], top)
                 sim_line(pts, pflat)
         prev = L
     for px, py in half['pins']:
@@ -279,7 +358,7 @@ def main():
             if k % 2:
                 pts = pts[::-1]
             pts = simplify(pts)
-            prog.path(pts, T2['feed'], T2['plunge'])
+            prog.path(pts, T2['feed'], T2['plunge'], top)
             sim_line(pts, pball)
     for k, x in enumerate(np.arange(X0 + 1, X1 - 1, so)):            # pass 2: along Y
         j = ix(x)
@@ -288,16 +367,16 @@ def main():
             if k % 2:
                 pts = pts[::-1]
             pts = simplify(pts)
-            prog.path(pts, T2['feed'], T2['plunge'])
+            prog.path(pts, T2['feed'], T2['plunge'], top)
             sim_line(pts, pball)
     vz = -lay['vent_d']
     for v in vents:              # each vent starts off the board edge and runs into the cavity
         pts = np.c_[v, np.full(len(v), vz)]
-        prog.path(pts, T2['vent_feed'], T2['plunge'])
+        prog.path(pts, T2['vent_feed'], T2['plunge'], top)
         sim_line(np.clip(pts, [X0, Y0, -9], [X1 - RES, Y1 - RES, 9]), pball)
     t2 = prog.minutes - t_start
 
-    nc = os.path.join(outdir, f'Mold_Half_{H}_complete.nc')
+    nc = os.path.join(outdir, args.out or f'Mold_Half_{H}_complete.nc')
     prog.finish(nc)
 
     # ---------- verification against the target surface (+-1 cell tolerance at vertical walls) ----------
@@ -305,7 +384,7 @@ def main():
     gouge = (minimum_filter(h, 3) - sim)[inside]
     left = (sim - maximum_filter(h, 3))[inside & (h > -40)]
     print(f'{os.path.basename(nc)}: {len(prog.L)} lines | T1 {t1:.1f} min, T2 {t2:.1f} min | '
-          f'max gouge {gouge.max():.3f} mm | material left 95% {np.percentile(left, 95):.3f}, max {left.max():.3f} mm')
+          f'straight entries {prog.straight_entries} | max gouge {gouge.max():.3f} mm | material left 95% {np.percentile(left, 95):.3f}, max {left.max():.3f} mm')
     np.savez_compressed(os.path.join(outdir, f'sim_{H}.npz'), h=h, sim=sim, gx=gx, gy=gy,
                         t1=t1, t2=t2, gouge=gouge.max())
 

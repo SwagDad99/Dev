@@ -111,7 +111,23 @@ python3 check_nc.py out/Set*.nc
 
 On a non-square board the pins stay 10 mm in from each corner, with the back-right one 10 mm lower.
 
+## Machine rules (shared with the challenge-coin jobs)
+
+- **No straight plunges into material.** Every entry ramps in along the cut at 2 degrees or less
+  (back and forth on short stretches), then comes back along the ramp at full depth to clear the wedge.
+  Pin holes are cut as helixes at the same angle. `cam.py` reports any tool-sized pocket where a slow
+  straight entry was unavoidable.
+- **Material profiles:** `cam.py --material wood|graphite` picks the depth of cut and feeds (graphite is
+  more cautious until a test cut says otherwise) and writes the material into the header. Name files with
+  the part, set, half and material, e.g. `1911_set1_A_Wood.nc`.
+- **Tools are named by rack number** from the tool library: T1 = #101 (1/8" flat), T2 = #206 (1 mm ball,
+  4 mm flute; #202 also fits).
+- Each tool starts with `G0 Z10` before its first X/Y move.
+
 ## Carvera Air setup
+
+- **Auto Leveling off** unless you want it, and probe Z0 on the top face of the stock.
+- **Before T2:** check the depth in a roughed pocket and paper-test the ball nose on the top face.
 
 - **Work zero:** X0 Y0 at the board's **front-left corner**, Z0 on the **top face**. The pour edge goes at the back.
 - **Holding the board:** double-sided tape plus edge stops works best. The pin holes are 10 mm in from
