@@ -1,6 +1,12 @@
 """Place both halves on one larger board, so a single piece of stock makes the whole mold.
 
-Usage:  python stack_halves.py OUTDIR STOCK_X STOCK_Y
+Usage:  python stack_halves.py OUTDIR STOCK_X STOCK_Y [--layout ends|corner] [--gap 3]
+
+  --layout ends    (default) half A in the back area with its pour edge on the stock's back edge,
+                   half B in the front area turned 180 degrees, pour edge on the front edge
+  --layout corner  pack both halves into the front-left corner to leave the rest of the stock free:
+                   half A at X0 Y0, half B behind it (turned 180 degrees, pour edges facing each
+                   other) with --gap mm of wood between them. Nothing is cut out of the stock.
 
 Takes OUTDIR/Mold_Half_A_complete.nc and Mold_Half_B_complete.nc (each made for a board_x x board_y
 area, see build_mold.py --board-x/--board-y) and writes, in OUTDIR:
@@ -15,6 +21,7 @@ line printed below. Each piece is one mold half; the pins line them up.
 import json
 import os
 import re
+import argparse
 import sys
 import numpy as np
 import matplotlib
@@ -54,19 +61,30 @@ def transform(lines, fn_xy, fn_ij, note):
 
 
 def main():
-    outdir, sx, sy = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('outdir')
+    ap.add_argument('stock_x', type=float)
+    ap.add_argument('stock_y', type=float)
+    ap.add_argument('--layout', choices=['ends', 'corner'], default='ends')
+    ap.add_argument('--gap', type=float, default=3.0, help='wood between the halves for --layout corner, mm')
+    args = ap.parse_args()
+    outdir, sx, sy = args.outdir, args.stock_x, args.stock_y
     lay = json.load(open(os.path.join(outdir, 'layout.json')))
     bx, by = lay['board_x'], lay['board_y']
-    if bx > sx + 1e-6 or 2 * by > sy + 1e-6:
+    gap = args.gap if args.layout == 'corner' else sy - 2 * by
+    if bx > sx + 1e-6 or 2 * by + max(gap, 0) > sy + 1e-6:
         sys.exit(f'each half needs {bx:g} x {by:g} mm; two of them do not fit on {sx:g} x {sy:g} mm stock')
-    ox = (sx - bx) / 2                      # centre the halves across the stock
-    ya = sy - by                            # half A sits in the back area
+    ox = 0.0 if args.layout == 'corner' else (sx - bx) / 2
+    ya = sy - by if args.layout == 'ends' else 0.0      # front edge of half A's area
+    yb0 = 0.0 if args.layout == 'ends' else by + gap    # front edge of half B's area
+    a_note = (f'Half A area: X{ox:g}-{ox + bx:g} Y{ya:g}-{ya + by:g}, pour edge '
+              + ('= back of stock' if args.layout == 'ends' else f'at Y{ya + by:g} facing half B'))
+    b_note = (f'Half B area: X{ox:g}-{ox + bx:g} Y{yb0:g}-{yb0 + by:g}, turned 180 deg, pour edge '
+              + ('= front of stock' if args.layout == 'ends' else f'at Y{yb0:g} facing half A'))
     jobs = {
-        'A': (lambda x, y: (x + ox, y + ya), lambda i, j: (i, j),
-              f'Half A area: X{ox:g}-{ox + bx:g} Y{ya:g}-{sy:g}, pour edge = back of stock'),
+        'A': (lambda x, y: (x + ox, y + ya), lambda i, j: (i, j), a_note),
         # 180 degree turn keeps arc direction (G2 stays G2); only the arc offsets flip sign
-        'B': (lambda x, y: (ox + bx - x, by - y), lambda i, j: (-i, -j),
-              f'Half B area: X{ox:g}-{ox + bx:g} Y0-{by:g}, turned 180 deg, pour edge = front of stock'),
+        'B': (lambda x, y: (ox + bx - x, yb0 + by - y), lambda i, j: (-i, -j), b_note),
     }
     fig, ax = plt.subplots(figsize=(7, 7 * sy / sx))
     colors = {1: '#e8710a', 2: '#1a73e8'}
@@ -80,19 +98,16 @@ def main():
             ax.add_collection(LineCollection(sg, colors=colors.get(tool, 'k'), linewidths=0.3 if tool == 1 else 0.15))
         print('wrote', dst)
     ax.plot([0, sx, sx, 0, 0], [0, 0, sy, sy, 0], 'k-', lw=1)
-    ax.plot([0, sx], [sy - by] * 2, 'r--', lw=1)
-    if sy - by != by:
-        ax.plot([0, sx], [by] * 2, 'r--', lw=1)
-    ax.annotate('half A - pour edge (back)', (sx / 2, sy + 1), ha='center', va='bottom', fontsize=8)
-    ax.annotate('half B - pour edge (front)', (sx / 2, -1), ha='center', va='top', fontsize=8)
-    ax.annotate('cut apart here', (2, sy - by + 1), color='r', fontsize=8)
+    for x0, y0 in ((ox, ya), (ox, yb0)):
+        ax.plot([x0, x0 + bx, x0 + bx, x0, x0], [y0, y0, y0 + by, y0 + by, y0], 'r--', lw=0.8)
+    ax.annotate('half A', (ox + 1, ya + 1), color='r', fontsize=8)
+    ax.annotate('half B', (ox + 1, yb0 + by - 4), color='r', fontsize=8)
     ax.set_xlim(-5, sx + 5); ax.set_ylim(-6, sy + 6); ax.set_aspect('equal')
     ax.set_title(f'{sx:g} x {sy:g} mm stock: T1 orange, T2 blue')
     png = os.path.join(outdir, 'stock_layout.png')
     plt.savefig(png, dpi=90, bbox_inches='tight')
-    cut = f'Y = {by:g}' if sy - by == by else f'Y = {by:g} and Y = {sy - by:g}'
-    print(f'wrote {png}\ncut the stock apart along {cut} (keep the kerf on the waste side if there is room)')
-
+    used_y = max(ya, yb0) + by
+    print(f'wrote {png}\nhalves use X {ox:g}-{ox + bx:g}, Y 0-{used_y:g} of the {sx:g} x {sy:g} stock')
 
 if __name__ == '__main__':
     main()

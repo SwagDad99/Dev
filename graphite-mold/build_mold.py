@@ -21,7 +21,7 @@ from manifold3d import Manifold, Mesh
 def pin_layout(bx, by, inset=10.0):
     """Four pins in from the corners; the back-right one sits 10 mm lower so the halves only fit one way.
     On the default 100 x 100 board: (10,10), (90,10), (10,90), (90,80)."""
-    return [(inset, inset), (bx - inset, inset), (inset, by - inset), (bx - inset, by - inset - 10)]
+    return [(inset, inset), (bx - inset, inset), (inset, by - inset), (bx - inset, by - inset - 10)]   # the odd one out
 
 
 def parse():
@@ -35,6 +35,7 @@ def parse():
     ap.add_argument('--thickness', type=float, default=7.9, help='thickness of each half, mm (default 7.9)')
     ap.add_argument('--min-floor', type=float, default=1.8, help='material left under the cavity, mm (default 1.8)')
     ap.add_argument('--ybase', type=float, default=68.0, help='Y of the part base, toward the pour edge (default 68)')
+    ap.add_argument('--pin-inset', type=float, default=10.0, help='pin centres this far in from the board edges, mm (default 10)')
     ap.add_argument('--pin-d', type=float, default=4.0, help='alignment pin hole diameter, mm (default 4.0)')
     ap.add_argument('--pin-depth', type=float, default=5.0, help='alignment pin hole depth, mm (default 5.0)')
     ap.add_argument('--vent-w', type=float, default=1.2, help='vent width, mm (default 1.2)')
@@ -102,7 +103,7 @@ def main():
     xs, zs, yc = hf['xs'], hf['zs'], float(hf['yc'])
     hit = np.isfinite(hf['ymax']) & np.isfinite(hf['ymin'])
     BX, BY, T = a.board_x or a.board, a.board_y or a.board, a.thickness
-    PINS_A = pin_layout(BX, BY)
+    PINS_A = pin_layout(BX, BY, a.pin_inset)
     halfdepth = max(np.nanmax(yc - hf['ymin']), np.nanmax(hf['ymax'] - yc))
 
     cols = np.where(hit.any(0))[0]
