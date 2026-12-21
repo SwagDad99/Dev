@@ -35,7 +35,14 @@ def parse():
     ap.add_argument('--thickness', type=float, default=7.9, help='thickness of each half, mm (default 7.9)')
     ap.add_argument('--min-floor', type=float, default=1.8, help='material left under the cavity, mm (default 1.8)')
     ap.add_argument('--ybase', type=float, default=68.0, help='Y of the part base, toward the pour edge (default 68)')
+    ap.add_argument('--pins', choices=['corners', 'auto'], default='corners',
+                    help="corners: 4 pins near the board corners (default); auto: 4 pins spread out in the free "
+                         "space around the part, for blocks cut as small as the part allows")
+    ap.add_argument('--pin-wall', type=float, default=2.5, help='--pins auto: wood/graphite kept around each pin hole, mm')
     ap.add_argument('--pin-inset', type=float, default=10.0, help='pin centres this far in from the board edges, mm (default 10)')
+    ap.add_argument('--base-band', type=float, default=0.6,
+                    help='how far up from the lowest point counts as the base the gates feed, mm (default 0.6); '
+                         'raise it for a slanted base')
     ap.add_argument('--pin-d', type=float, default=4.0, help='alignment pin hole diameter, mm (default 4.0)')
     ap.add_argument('--pin-depth', type=float, default=5.0, help='alignment pin hole depth, mm (default 5.0)')
     ap.add_argument('--vent-w', type=float, default=1.2, help='vent width, mm (default 1.2)')
@@ -46,6 +53,47 @@ def parse():
 def segments(mask):
     d = np.diff(np.r_[0, mask.astype(int), 0])
     return list(zip(np.where(d == 1)[0], np.where(d == -1)[0]))
+
+
+def auto_pins(BX, BY, MX, MY, cavity, a, cx, ry0, ry1, gate_x, vents, step=0.25):
+    """Spread 4 pins over the free board area, clear of the cavity, gating and vents."""
+    from scipy.ndimage import distance_transform_edt
+    gx = np.arange(step / 2, BX, step)
+    gy = np.arange(step / 2, BY, step)
+    GX, GY = np.meshgrid(gx, gy)
+    blocked = np.zeros(GX.shape, bool)
+    # cavity: nearest heightfield sample for each board cell
+    ci = np.clip(np.searchsorted(MX, gx), 0, len(MX) - 1)
+    ri = np.clip(np.searchsorted(-MY, -gy), 0, len(MY) - 1)
+    inside = (gx >= MX.min()) & (gx <= MX.max())
+    insy = (gy >= MY.min()) & (gy <= MY.max())
+    blocked |= cavity[np.ix_(ri, ci)] & insy[:, None] & inside[None, :]
+    def rect(x0, x1, y0, y1):
+        return (GX >= x0) & (GX <= x1) & (GY >= y0) & (GY <= y1)
+    blocked |= rect(cx - 6.5, cx + 6.5, a.ybase + 4, BY)                       # sprue
+    blocked |= rect(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1)  # runner
+    for g in gate_x:
+        blocked |= rect(g - 2, g + 2, a.ybase - a.base_band - 0.6, ry1)
+    hv = a.vent_w / 2
+    for v in vents:
+        for (xa, ya), (xb, yb) in zip(v[:-1], v[1:]):
+            blocked |= rect(min(xa, xb) - hv, max(xa, xb) + hv, min(ya, yb) - hv, max(ya, yb) + hv)
+    r = a.pin_d / 2
+    ok = distance_transform_edt(~blocked) * step >= r + a.pin_wall
+    ok &= (GX >= r + 1.5) & (GX <= BX - r - 1.5) & (GY >= r + 1.5) & (GY <= BY - r - 1.5)
+    cand = np.c_[GX[ok], GY[ok]]
+    if len(cand) < 4:
+        raise SystemExit('--pins auto: not enough free space for 4 pins; make the board bigger')
+    mid = cand.mean(0)
+    pins = [cand[np.argmax(np.hypot(*(cand - mid).T))]]
+    while len(pins) < 4:                      # farthest-point sampling: spread them out
+        d = np.min([np.hypot(*(cand - p).T) for p in pins], axis=0)
+        pins.append(cand[np.argmax(d)])
+    pins = [(round(float(x), 2), round(float(y), 2)) for x, y in pins]
+    mirrored = sorted((round(BX - x, 1), round(y, 1)) for x, y in pins)
+    if mirrored == sorted((round(x, 1), round(y, 1)) for x, y in pins):
+        print('warning: auto pin pattern is mirror-symmetric; the halves could go together two ways')
+    return pins
 
 
 def to_manifold(tm):
@@ -108,6 +156,7 @@ def main():
 
     cols = np.where(hit.any(0))[0]
     rows = np.where(hit.any(1))[0]
+    zs = zs - zs[rows[0]]                      # part base (lowest point) at z = 0
     xspan = xs[cols[-1]] - xs[cols[0]]
     zspan = zs[rows[-1]] - zs[rows[0]]
     if a.scale == 'auto':
@@ -129,7 +178,7 @@ def main():
     print(f'max cavity depth A/B {dA.max():.2f} / {dB.max():.2f} mm, floor {T - max(dA.max(), dB.max()):.2f} mm')
 
     # --- feet: where the part touches its base (first 0.6 mm of height) -> one gate per foot ---
-    base_rows = hit[(zs >= zs[rows[0]] - 1e-9) & (zs <= zs[rows[0]] + 0.6)].any(0)
+    base_rows = hit[(zs >= -1e-9) & (zs <= a.base_band)].any(0)
     feet = [(MX[s], MX[e - 1]) for s, e in segments(base_rows) if MX[e - 1] - MX[s] >= 1.0]
     if not feet:
         feet = [(MX[cols[0]], MX[cols[-1]])]
@@ -141,7 +190,8 @@ def main():
     ry0, ry1 = a.ybase + 4, a.ybase + 8
     gating = [cone_y(a.ybase + 6, BY + 0.5, 3.0, 6.5, cx),                          # tapered sprue / pour cup
               box(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1, -2.5, 2.5)]  # runner bar
-    gating += [box(g - 2, g + 2, a.ybase - 0.6, ry0 + 0.5, -1.25, 1.25) for g in gate_x]  # gates
+    gy0 = a.ybase - S * a.base_band - 0.6
+    gating += [box(g - 2, g + 2, gy0, ry0 + 0.5, -1.25, 1.25) for g in gate_x]  # gates
     gating = union(gating)
 
     # --- vents (half A only): polylines that start off the board edge and run into the cavity ---
@@ -164,6 +214,9 @@ def main():
         for (xa, ya), (xb, yb) in zip(v[:-1], v[1:]):
             vbars.append(box(min(xa, xb) - hv, max(xa, xb) + hv, min(ya, yb) - hv, max(ya, yb) + hv, -a.vent_d, 0.5))
     vent_solid = union(vbars)
+
+    if a.pins == 'auto':
+        PINS_A = auto_pins(BX, BY, MX, MY, (dA > 0) | (dB > 0), a, cx, ry0, ry1, gate_x, vents)
 
     pr = a.pin_d / 2
     pinsA = union([cyl_z(x, y, pr, -a.pin_depth, 0.5) for x, y in PINS_A])

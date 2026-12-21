@@ -61,9 +61,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('model')
     ap.add_argument('out')
+    ap.add_argument('--rotate-y', type=float, default=0.0,
+                    help='turn the model about its Y axis first, degrees (e.g. to level a part a slicer tilted)')
     ap.add_argument('--res', type=float, default=0.077, help='grid step at full model scale, mm (default 0.077)')
     a = ap.parse_args()
     mesh = load_mesh(a.model)
+    if a.rotate_y:
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(np.radians(a.rotate_y), [0, 1, 0]))
     print(f'model extents (mm): {np.round(mesh.extents, 2).tolist()}  faces: {len(mesh.faces)}')
     hf = heightfield(mesh, a.res)
     np.savez(a.out, **hf)

@@ -190,6 +190,8 @@ def main():
     h = h.reshape(GX.shape)
     h[GY > BY + 1e-6] = -50.0
     h[(GX < 0) | (GX > BX)] = -50.0
+    for px, py in half['pins']:              # pin holes are cut by their own helix, not the rasters
+        h[np.hypot(GX - px, GY - py) <= lay['pin_d'] / 2 + 0.1] = 0.0
 
     ix = lambda x: int(round((x - X0) / RES))
     iy = lambda y: int(round((y - Y0) / RES))

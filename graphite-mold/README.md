@@ -75,6 +75,7 @@ Steps one at a time:
 | `check_nc.py FILE.nc ...` | Checks the tool calls and program end (exit code 1 on a problem) |
 | `preview.py OUTDIR` | Writes `OUTDIR/toolpath_preview.png` |
 | `stack_halves.py OUTDIR STOCK_X STOCK_Y` | Puts both halves on one piece of stock (see below) |
+| `place_halves.py OUTDIR STOCK_X STOCK_Y SLOT...` | Places any number of halves on the stock, turned in 90 degree steps |
 
 Cutting speeds and step sizes are the `T1` / `T2` dictionaries at the top of `cam.py`.
 
@@ -95,6 +96,19 @@ python3 check_nc.py out/Stock_Half_A.nc out/Stock_Half_B.nc
 `Stock_Half_B.nc` cuts half B in the front 70 mm, turned 180 degrees, with its pour edge on the
 front. Both use X0 Y0 at the stock's front-left corner and Z0 on top, so run them one after the other
 without moving the stock, then cut the stock in two along Y = 70. `stock_layout.png` shows the layout.
+To fit more on a block, lay the part level, shrink each half to the part, let the pins find free
+space around it, and place the halves with `place_halves.py` (any position, turned in 90 degree steps).
+Two full 1911 sets on a 4.5 x 5.5 x 0.5 in block (the slicer had the gun tilted 14 degrees):
+
+```bash
+python3 heights.py "1911 - 2oz.3mf" out/heights.npz --rotate-y 14
+python3 build_mold.py out/heights.npz out --scale 1 --board-x 66 --board-y 55 --thickness 12.7 \
+        --ybase 43.5 --pins auto --base-band 3
+python3 cam.py out A && python3 cam.py out B
+python3 place_halves.py out 114.3 139.7 Set1_A:A:0:0:90 Set1_B:B:58:0:270 Set2_A:A:0:69:90 Set2_B:B:58:69:270
+python3 check_nc.py out/Set*.nc
+```
+
 On a non-square board the pins stay 10 mm in from each corner, with the back-right one 10 mm lower.
 
 ## Carvera Air setup
