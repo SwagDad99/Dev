@@ -106,8 +106,10 @@ Two full 1911 sets on a 4.5 x 5.5 x 0.5 in block (the slicer had the gun tilted 
 
 ```bash
 python3 heights.py "1911 - 2oz.3mf" out/heights.npz --rotate-y 14
-# double-diamond checkering on both grip panels (0.9 mm pitch, 0.25 mm deep: what the 1 mm ball can form)
-python3 texture.py out/heights.npz out/heights.npz --panel 117.9 -12.7 12.9 4.7 13.6 \
+# remove the model's grip medallions, double-diamond checkering on both grip panels (0.9 mm pitch,
+# 0.25 mm deep: what the 1 mm ball can form), SwagDad gnome on side A
+python3 texture.py out/heights.npz out/heights.npz --erase-circle 117.7 -13.75 2.0 A \
+        --erase-circle 118.1 -13.8 2.0 B --panel 117.9 -12.7 12.9 4.7 13.6 \
         --keep-diamond 0 10.95 4.6 6.6 --keep-diamond 0 -10.6 4.6 6.6 \
         --logo gnome.jpg 118.6 -13.6 6.5 --logo-angle 12.9 --logo-clear 0   # SwagDad gnome, side A grip
 python3 build_mold.py out/heights.npz out --scale 1 --board-x 66 --board-y 55 --thickness 12.7 \

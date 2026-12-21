@@ -28,6 +28,10 @@ Logo (e.g. the SwagDad gnome), raised on the casting like the coin relief:
 The logo's area is saved in the heights file; build_mold.py passes it on and cam.py finishes it with
 the 0.1 mm V-bit as a third tool (T3), since the 1 mm ball cannot form detail that small.
 The panel is optional, so a logo can go anywhere (e.g. the flat of the slide).
+
+  --erase-circle CX CZ R SIDES       smooth away a feature the model already has (e.g. the 1911's
+                                     grip medallion) before texturing: the surface inside the circle is
+                                     replaced by a smooth fit to the ring just outside it
 """
 import argparse
 import numpy as np
@@ -47,6 +51,7 @@ def main():
     ap.add_argument('--border', type=float, default=0.5)
     ap.add_argument('--sides', default='AB')
     ap.add_argument('--preview')
+    ap.add_argument('--erase-circle', nargs=4, action='append', default=[], metavar=('CX', 'CZ', 'R', 'SIDES'))
     ap.add_argument('--logo', nargs=4, metavar=('IMG', 'CX', 'CZ', 'HEIGHT'))
     ap.add_argument('--logo-angle', type=float, default=0.0)
     ap.add_argument('--logo-base', type=float, default=0.15)
@@ -54,13 +59,15 @@ def main():
     ap.add_argument('--logo-side', default='A')
     ap.add_argument('--logo-clear', type=float, default=0.6)
     a = ap.parse_args()
-    if not a.panel and not a.logo:
-        ap.error('give --panel and/or --logo')
+    if not a.panel and not a.logo and not a.erase_circle:
+        ap.error('give --panel, --logo and/or --erase-circle')
 
     hf = dict(np.load(a.heights))
     xs, zs = hf['xs'], hf['zs']
     X, Z = np.meshgrid(xs, zs)
     yc = float(hf['yc'])
+    for ecx, ecz, er, sides in a.erase_circle:
+        erase_circle(hf, X, Z, yc, float(ecx), float(ecz), float(er), sides)
     raise_ = None
     if a.logo:
         raise_, logo_mask = logo_relief(a, X, Z)
@@ -77,7 +84,8 @@ def main():
     if not a.panel:
         apply(hf, None, raise_, a, yc)
         np.savez(a.out, **hf)
-        preview(a, hf, xs, zs, yc, float(a.logo[1]), float(a.logo[2]), float(a.logo[3]) * 0.8)
+        if a.logo:
+            preview(a, hf, xs, zs, yc, float(a.logo[1]), float(a.logo[2]), float(a.logo[3]) * 0.8)
         return
     cx, cz, ang, hw, hl = a.panel
     t = np.radians(ang)
@@ -92,18 +100,20 @@ def main():
         keep |= np.abs(u - du) / dhw + np.abs(v - dv) / dhl <= 1
     for du, dv, dr in a.keep_circle:
         keep |= np.hypot(u - du, v - dv) <= dr
-    if a.logo:
-        from scipy.ndimage import binary_dilation
-        cl = max(1, int(round(a.logo_clear / (xs[1] - xs[0]))))
-        keep |= binary_dilation(logo_mask, iterations=cl)
     mask = inside & ~keep
+    logo_keep = np.zeros_like(mask)
+    if a.logo:                   # the checkering stops at the logo, on the logo's side only
+        from scipy.ndimage import binary_dilation
+        cl = int(round(a.logo_clear / (xs[1] - xs[0])))
+        logo_keep = binary_dilation(logo_mask, iterations=cl) if cl else logo_mask
 
     g = np.radians(a.angle_lines)
     p1 = u * np.cos(g) + v * np.sin(g)
     p2 = -u * np.cos(g) + v * np.sin(g)
     tri = lambda p: np.abs((p / a.pitch) % 1 - 0.5) * 2          # 0 on a groove line, 1 midway
     lower = a.depth * (1 - np.minimum(tri(p1), tri(p2)))         # 0 at pyramid tips, DEPTH in the grooves
-    lower = np.where(mask, lower, 0.0)
+    lower = {side: np.where(mask & ~logo_keep if a.logo and side == a.logo_side.upper() else mask, lower, 0.0)
+             for side in 'AB'}
 
     apply(hf, lower, raise_, a, yc)
     np.savez(a.out, **hf)
@@ -112,12 +122,30 @@ def main():
     preview(a, hf, xs, zs, yc, cx, cz, hl + 3)
 
 
+def erase_circle(hf, X, Z, yc, cx, cz, r, sides, ring=1.2):
+    """Replace the part surface inside a circle with a quadratic fitted to the ring around it."""
+    d = np.hypot(X - cx, Z - cz)
+    inside, band = d <= r, (d > r) & (d <= r + ring)
+    for side in sides.upper():
+        key = 'ymin' if side == 'A' else 'ymax'
+        y = hf[key]
+        ok = band & np.isfinite(y)
+        if ok.sum() < 20 or not np.isfinite(y[inside]).all():
+            raise SystemExit(f'--erase-circle {cx} {cz} {r}: circle is not fully on the part (side {side})')
+        u, v = X - cx, Z - cz
+        basis = lambda m: np.c_[np.ones(m.sum()), u[m], v[m], u[m] ** 2, u[m] * v[m], v[m] ** 2]
+        coef = np.linalg.lstsq(basis(ok), y[ok], rcond=None)[0]
+        old = y[inside].copy()
+        y[inside] = basis(inside) @ coef
+        print(f'erased circle at {cx}, {cz} r {r} on side {side}: moved up to {np.abs(old - y[inside]).max():.2f} mm')
+
+
 def apply(hf, lower, raise_, a, yc):
     """Move the part surface: LOWER (checkering) toward the centre on a.sides, RAISE_ (logo) outward on a.logo_side."""
     for side in 'AB':
         off = np.zeros_like(hf['ymin'])
         if lower is not None and side in a.sides.upper():
-            off -= lower
+            off -= lower[side]
         if raise_ is not None and side == a.logo_side.upper():
             off += raise_[side]
         if not off.any():
