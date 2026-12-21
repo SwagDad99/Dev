@@ -3,9 +3,9 @@
 Usage:  python check_nc.py FILE.nc [FILE.nc ...]     (exit code 1 if any check fails)
 
 Each file must have:
-  * exactly two M6 tool calls, M6 T1 first and M6 T2 second
+  * two M6 tool calls, M6 T1 then M6 T2, or three (T1, T2, T3) when the half has a logo for the V-bit
   * a spindle start (M3 S...) after each M6, before any cutting move
-  * the spindle stopped (M5) before the second M6
+  * the spindle stopped (M5) before every tool change after the first
   * exactly one M30, and it is the last command in the file
   * no cutting move (G1/G2/G3) before the first tool call
   * no nested or unclosed parentheses in comments (the controller cannot parse them)
@@ -36,10 +36,10 @@ def check(path):
     m6 = [(n, l) for n, l in lines if re.match(r'^M0?6\b', l)]
     m30 = [(n, l) for n, l in lines if re.search(r'\bM30\b', l)]
     tools = [re.search(r'T(\d+)', l).group(1) if re.search(r'T(\d+)', l) else '?' for _, l in m6]
-    if len(m6) != 2:
-        errors.append(f'expected 2 M6 calls, found {len(m6)}')
-    elif tools != ['1', '2']:
-        errors.append(f'expected M6 T1 then M6 T2, found {tools}')
+    if len(m6) not in (2, 3):
+        errors.append(f'expected 2 or 3 M6 calls, found {len(m6)}')
+    elif tools != [str(k) for k in range(1, len(m6) + 1)]:
+        errors.append(f'expected M6 T1, T2' + (', T3' if len(m6) == 3 else '') + f' in order, found {tools}')
     if len(m30) != 1:
         errors.append(f'expected 1 M30, found {len(m30)}')
     elif m30[0][0] != lines[-1][0]:

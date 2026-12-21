@@ -24,6 +24,9 @@ Logo (e.g. the SwagDad gnome), raised on the casting like the coin relief:
   --logo-base 0.15 --logo-tone 0.25  silhouette raised BASE mm, light areas up to BASE+TONE more
   --logo-side A                      one side only; side B is mirrored so it reads right on the casting
   --logo-clear 0.6                   smooth margin around the logo where the checkering is left out
+                                     (0 runs the checkering right up to the logo)
+The logo's area is saved in the heights file; build_mold.py passes it on and cam.py finishes it with
+the 0.1 mm V-bit as a third tool (T3), since the 1 mm ball cannot form detail that small.
 The panel is optional, so a logo can go anywhere (e.g. the flat of the slide).
 """
 import argparse
@@ -63,6 +66,14 @@ def main():
         raise_, logo_mask = logo_relief(a, X, Z)
         print(f'logo {a.logo[0]}: {a.logo[3]} mm tall on side {a.logo_side}, '
               f'{logo_mask.sum() * (xs[1] - xs[0]) * (zs[1] - zs[0]):.0f} mm2')
+        # remember where the logo is so cam.py can finish it with the fine V-bit (T3)
+        if logo_mask.any():
+            pad = 0.6
+            xx, zz = X[logo_mask], Z[logo_mask]
+            box = [0.0 if a.logo_side.upper() == 'A' else 1.0,
+                   xx.min() - pad, xx.max() + pad, zz.min() - pad, zz.max() + pad]
+            prev = hf.get('detail', np.zeros((0, 5)))
+            hf['detail'] = np.vstack([prev, box])
     if not a.panel:
         apply(hf, None, raise_, a, yc)
         np.savez(a.out, **hf)

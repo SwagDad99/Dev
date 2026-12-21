@@ -41,10 +41,13 @@ narrow slots that the 1 mm ball cannot finish with only 3 mm of reach (see [Limi
 4. **Operation 2, `M6 T2`**, 1.0 mm ball end mill: two finishing passes (along X, then along Y) over
    the cavity, sprue, runner and gates. On half A the vents are traced last, each starting off the
    board edge.
-5. Spindle off, return to X0 Y0, and a single `M30`.
+5. **Only when the half has a logo** (from `texture.py --logo`): another tool change, then
+   **Operation 3, `M6 T3`**, the 0.1 mm 60 degree V-bit (#304): rests the logo area the ball could not
+   form, in layers no deeper than 0.2 mm (wood) below what the ball left.
+6. Spindle off, return to X0 Y0, and a single `M30`.
 
-`check_nc.py` confirms each file has **exactly two `M6` calls (T1 then T2) and one `M30` as the last
-command**, the spindle is stopped before the tool change and running before any cut, and no comment
+`check_nc.py` confirms each file has **two `M6` calls (T1 then T2), or three with T3, and one `M30` as
+the last command**, the spindle is stopped before each tool change and running before any cut, and no comment
 has nested parentheses. `make_mold.sh` runs it automatically and stops on a failure.
 
 ## Usage
@@ -105,7 +108,8 @@ Two full 1911 sets on a 4.5 x 5.5 x 0.5 in block (the slicer had the gun tilted 
 python3 heights.py "1911 - 2oz.3mf" out/heights.npz --rotate-y 14
 # double-diamond checkering on both grip panels (0.9 mm pitch, 0.25 mm deep: what the 1 mm ball can form)
 python3 texture.py out/heights.npz out/heights.npz --panel 117.9 -12.7 12.9 4.7 13.6 \
-        --keep-diamond 0 10.95 4.6 6.6 --keep-diamond 0 -10.6 4.6 6.6 --keep-circle 0.91 -0.82 2.7
+        --keep-diamond 0 10.95 4.6 6.6 --keep-diamond 0 -10.6 4.6 6.6 \
+        --logo gnome.jpg 118.6 -13.6 6.5 --logo-angle 12.9 --logo-clear 0   # SwagDad gnome, side A grip
 python3 build_mold.py out/heights.npz out --scale 1 --board-x 66 --board-y 55 --thickness 12.7 \
         --ybase 43.5 --pins auto --base-band 3
 python3 cam.py out A && python3 cam.py out B
@@ -125,13 +129,14 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
   more cautious until a test cut says otherwise) and writes the material into the header. Name files with
   the part, set, half and material, e.g. `1911_set1_A_Wood.nc`.
 - **Tools are named by rack number** from the tool library: T1 = #101 (1/8" flat), T2 = #206 (1 mm ball,
-  4 mm flute; #202 also fits).
+  4 mm flute; #202 also fits), T3 = #304 (0.1 mm 60 degree V-bit, logo halves only).
 - Each tool starts with `G0 Z10` before its first X/Y move.
 
 ## Carvera Air setup
 
 - **Auto Leveling off** unless you want it, and probe Z0 on the top face of the stock.
 - **Before T2:** check the depth in a roughed pocket and paper-test the ball nose on the top face.
+- **Before T3:** paper-test the V-bit on the top face, as on the coin.
 
 - **Work zero:** X0 Y0 at the board's **front-left corner**, Z0 on the **top face**. The pour edge goes at the back.
 - **Holding the board:** double-sided tape plus edge stops works best. The pin holes are 10 mm in from

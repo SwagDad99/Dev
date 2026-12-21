@@ -162,7 +162,8 @@ def main():
 
     cols = np.where(hit.any(0))[0]
     rows = np.where(hit.any(1))[0]
-    zs = zs - zs[rows[0]]                      # part base (lowest point) at z = 0
+    z_base = zs[rows[0]]
+    zs = zs - z_base                           # part base (lowest point) at z = 0
     xspan = xs[cols[-1]] - xs[cols[0]]
     zspan = zs[rows[-1]] - zs[rows[0]]
     if a.scale == 'auto':
@@ -261,12 +262,22 @@ def main():
     x_hi = max(MX[cols[-1]], cx + 7) + 4
     y_lo = a.ybase - S * zs[rows[-1]] - 4
     mirror = lambda pts: [[BX - x, y] for x, y in pts]
+    # areas to finish with the fine V-bit (logos from texture.py), in board coordinates per half
+    detail = dict(A=[], B=[])
+    for side, x0, x1, z0, z1 in (hf['detail'] if 'detail' in hf else []):
+        bx = sorted([BX / 2 + S * (x0 - xm), BX / 2 + S * (x1 - xm)])
+        by = sorted([a.ybase - S * (z0 - z_base), a.ybase - S * (z1 - z_base)])
+        if side == 0:
+            detail['A'].append([float(bx[0]), float(bx[1]), float(by[0]), float(by[1])])
+        else:
+            detail['B'].append([float(BX - bx[1]), float(BX - bx[0]), float(by[0]), float(by[1])])
     layout = dict(
         scale=float(S), board_x=BX, board_y=BY, thickness=T, ybase=a.ybase,
         pin_d=a.pin_d, pin_depth=a.pin_depth, vent_w=a.vent_w, vent_d=a.vent_d,
         region=[float(max(x_lo, -1)), float(min(x_hi, BX + 1)), float(max(y_lo, 0)), BY + 3.0],
-        halves=dict(A=dict(pins=[list(p) for p in PINS_A], vents=[[list(map(float, p)) for p in v] for v in vents]),
-                    B=dict(pins=mirror(PINS_A), vents=[])),
+        halves=dict(A=dict(pins=[list(p) for p in PINS_A], vents=[[list(map(float, p)) for p in v] for v in vents],
+                           detail=detail['A']),
+                    B=dict(pins=mirror(PINS_A), vents=[], detail=detail['B'])),
         gates_x=[float(g) for g in gate_x], tips=[[float(lx), float(ly)], [float(rx), float(ry)]],
     )
     with open(os.path.join(a.outdir, 'layout.json'), 'w') as f:
