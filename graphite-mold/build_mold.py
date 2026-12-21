@@ -211,17 +211,22 @@ def main():
     # --- vents (half A only): polylines that start off the board edge and run into the cavity ---
     def tip(col):
         zz = zs[hit[:, col]]
-        return MX[col], a.ybase - S * zz.mean()
+        return MX[col], a.ybase - S * np.median(zz)     # median: always on a real part of the cavity
     lx, ly = tip(cols[0])
     rx, ry = tip(cols[-1])
-    vy = a.ybase - 0.9
     sprue_clear = 6.5 + 3.0
     vlx = min(feet[0][0] - 5.0, cx - sprue_clear)
     vrx = max(feet[-1][1] + 5.0, cx + sprue_clear)
+    # outer corners of the base, read from the cavity itself (a slanted base has no flat row to aim at)
+    band = hit & (zs[:, None] <= a.base_band + 1.0)
+    bz, bc = np.nonzero(band)
+    li, ri_ = np.argmin(MX[bc]), np.argmax(MX[bc])
+    lfx, lfy = MX[bc[li]], a.ybase - S * zs[bz[li]] - 0.5      # a little inside the corner
+    rfx, rfy = MX[bc[ri_]], a.ybase - S * zs[bz[ri_]] - 0.5
     vents = [[(-2.0, ly), (lx + 0.5, ly)],                       # left tip -> left edge
              [(BX + 2.0, ry), (rx - 0.5, ry)],                    # right tip -> right edge
-             [(vlx, BY + 2.0), (vlx, vy), (feet[0][0] + 0.4, vy)],    # outer left foot -> pour edge
-             [(vrx, BY + 2.0), (vrx, vy), (feet[-1][1] - 0.4, vy)]]   # outer right foot -> pour edge
+             [(vlx, BY + 2.0), (vlx, lfy), (lfx + 0.6, lfy)],     # outer left corner of the base -> pour edge
+             [(vrx, BY + 2.0), (vrx, rfy), (rfx - 0.6, rfy)]]     # outer right corner of the base -> pour edge
     hv = a.vent_w / 2
     vbars = []
     for v in vents:
