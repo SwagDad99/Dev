@@ -38,6 +38,9 @@ def parse():
     ap.add_argument('--pins', choices=['corners', 'auto'], default='corners',
                     help="corners: 4 pins near the board corners (default); auto: 4 pins spread out in the free "
                          "space around the part, for blocks cut as small as the part allows")
+    ap.add_argument('--gating', choices=['auto', 'direct', 'runner'], default='auto',
+                    help='direct: funnel straight from the pour edge into the base; runner: centre sprue + runner '
+                         'bar + one gate per foot; auto (default): direct when the part has one foot')
     ap.add_argument('--pins-from', help='reuse the half-A pin positions from an earlier layout.json, '
                                        'so halves already cut still line up')
     ap.add_argument('--pin-wall', type=float, default=2.5, help='--pins auto: wood/graphite kept around each pin hole, mm')
@@ -72,10 +75,11 @@ def auto_pins(BX, BY, MX, MY, cavity, a, cx, ry0, ry1, gate_x, vents, step=0.25)
     blocked |= cavity[np.ix_(ri, ci)] & insy[:, None] & inside[None, :]
     def rect(x0, x1, y0, y1):
         return (GX >= x0) & (GX <= x1) & (GY >= y0) & (GY <= y1)
-    blocked |= rect(cx - 6.5, cx + 6.5, a.ybase + 4, BY)                       # sprue
-    blocked |= rect(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1)  # runner
-    for g in gate_x:
-        blocked |= rect(g - 2, g + 2, a.ybase - a.base_band - 0.6, ry1)
+    blocked |= rect(cx - 6.5, cx + 6.5, min(ry0, a.ybase), BY)                 # sprue / funnel
+    if ry1 > ry0:
+        blocked |= rect(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1)  # runner
+        for g in gate_x:
+            blocked |= rect(g - 2, g + 2, a.ybase - a.base_band - 0.6, ry1)
     hv = a.vent_w / 2
     for v in vents:
         for (xa, ya), (xb, yb) in zip(v[:-1], v[1:]):
@@ -188,13 +192,21 @@ def main():
     print('feet (mold X):', [(round(float(l), 1), round(float(r), 1)) for l, r in feet])
 
     # --- gating, symmetric about the parting plane (cut into both halves) ---
-    cx = BX / 2
-    ry0, ry1 = a.ybase + 4, a.ybase + 8
-    gating = [cone_y(a.ybase + 6, BY + 0.5, 3.0, 6.5, cx),                          # tapered sprue / pour cup
-              box(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1, -2.5, 2.5)]  # runner bar
+    direct = a.gating == 'direct' or (a.gating == 'auto' and len(gate_x) == 1)
     gy0 = a.ybase - S * a.base_band - 0.6
-    gating += [box(g - 2, g + 2, gy0, ry0 + 0.5, -1.25, 1.25) for g in gate_x]  # gates
-    gating = union(gating)
+    if direct:
+        # pour straight into the base: a funnel from the pour edge down into the middle of the foot
+        cx = gate_x[0]
+        ry0 = ry1 = gy0
+        gating = cone_y(gy0, BY + 0.5, 3.0, 6.5, cx)
+    else:
+        cx = BX / 2
+        ry0, ry1 = a.ybase + 4, a.ybase + 8
+        gating = [cone_y(a.ybase + 6, BY + 0.5, 3.0, 6.5, cx),                          # tapered sprue / pour cup
+                  box(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1, -2.5, 2.5)]  # runner bar
+        gating += [box(g - 2, g + 2, gy0, ry0 + 0.5, -1.25, 1.25) for g in gate_x]          # gates
+        gating = union(gating)
+    print('gating:', f'direct pour into the base at X {cx:.1f}' if direct else f'centre sprue + runner, gates at X {[round(float(g), 1) for g in gate_x]}')
 
     # --- vents (half A only): polylines that start off the board edge and run into the cavity ---
     def tip(col):
