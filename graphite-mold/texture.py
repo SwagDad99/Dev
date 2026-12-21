@@ -22,7 +22,7 @@ Logo (e.g. the SwagDad gnome), raised on the casting like the coin relief:
   --logo IMG CX CZ HEIGHT            image on black, centred at CX, CZ (model mm), HEIGHT mm tall
   --logo-angle 0                     tilt, degrees (positive leans the top toward +X, as --panel)
   --logo-base 0.15 --logo-tone 0.25  silhouette raised BASE mm, light areas up to BASE+TONE more
-  --logo-side A                      one side only; side B is mirrored so it reads right on the casting
+  --logo-side A                      A, B or AB; side B is mirrored so it reads right on the casting
   --logo-clear 0.6                   smooth margin around the logo where the checkering is left out
                                      (0 runs the checkering right up to the logo)
 The logo's area is saved in the heights file; build_mold.py passes it on and cam.py finishes it with
@@ -71,14 +71,15 @@ def main():
     raise_ = None
     if a.logo:
         raise_, logo_mask = logo_relief(a, X, Z)
-        print(f'logo {a.logo[0]}: {a.logo[3]} mm tall on side {a.logo_side}, '
-              f'{logo_mask.sum() * (xs[1] - xs[0]) * (zs[1] - zs[0]):.0f} mm2')
+        print(f'logo {a.logo[0]}: {a.logo[3]} mm tall on side(s) {a.logo_side}, '
+              f'{max(m.sum() for m in logo_mask.values()) * (xs[1] - xs[0]) * (zs[1] - zs[0]):.0f} mm2')
         # remember where the logo is so cam.py can finish it with the fine V-bit (T3)
-        if logo_mask.any():
+        for side, m in logo_mask.items():
+            if not m.any():
+                continue
             pad = 0.6
-            xx, zz = X[logo_mask], Z[logo_mask]
-            box = [0.0 if a.logo_side.upper() == 'A' else 1.0,
-                   xx.min() - pad, xx.max() + pad, zz.min() - pad, zz.max() + pad]
+            xx, zz = X[m], Z[m]
+            box = [0.0 if side == 'A' else 1.0, xx.min() - pad, xx.max() + pad, zz.min() - pad, zz.max() + pad]
             prev = hf.get('detail', np.zeros((0, 5)))
             hf['detail'] = np.vstack([prev, box])
     if not a.panel:
@@ -101,18 +102,18 @@ def main():
     for du, dv, dr in a.keep_circle:
         keep |= np.hypot(u - du, v - dv) <= dr
     mask = inside & ~keep
-    logo_keep = np.zeros_like(mask)
+    logo_keep = {}
     if a.logo:                   # the checkering stops at the logo, on the logo's side only
         from scipy.ndimage import binary_dilation
         cl = int(round(a.logo_clear / (xs[1] - xs[0])))
-        logo_keep = binary_dilation(logo_mask, iterations=cl) if cl else logo_mask
+        logo_keep = {s_: binary_dilation(m, iterations=cl) if cl else m for s_, m in logo_mask.items()}
 
     g = np.radians(a.angle_lines)
     p1 = u * np.cos(g) + v * np.sin(g)
     p2 = -u * np.cos(g) + v * np.sin(g)
     tri = lambda p: np.abs((p / a.pitch) % 1 - 0.5) * 2          # 0 on a groove line, 1 midway
     lower = a.depth * (1 - np.minimum(tri(p1), tri(p2)))         # 0 at pyramid tips, DEPTH in the grooves
-    lower = {side: np.where(mask & ~logo_keep if a.logo and side == a.logo_side.upper() else mask, lower, 0.0)
+    lower = {side: np.where(mask & ~logo_keep[side] if side in logo_keep else mask, lower, 0.0)
              for side in 'AB'}
 
     apply(hf, lower, raise_, a, yc)
@@ -146,7 +147,7 @@ def apply(hf, lower, raise_, a, yc):
         off = np.zeros_like(hf['ymin'])
         if lower is not None and side in a.sides.upper():
             off -= lower[side]
-        if raise_ is not None and side == a.logo_side.upper():
+        if raise_ is not None and side in a.logo_side.upper():
             off += raise_[side]
         if not off.any():
             continue
@@ -176,7 +177,7 @@ def logo_relief(a, X, Z):
     mm_per_px = height / (y1 - y0)
     icx, icy = (x0 + x1) / 2, (y0 + y1) / 2
     t = np.radians(a.logo_angle)
-    out, foot = {}, None
+    out, foot = {}, {}
     for side, mirror in (('A', 1), ('B', -1)):
         # grid point -> logo frame (mm, image right / up), then -> image pixel
         du = ((X - cx) * np.cos(t) - (Z - cz) * np.sin(t)) * mirror
@@ -187,8 +188,8 @@ def logo_relief(a, X, Z):
         step = (X[0, 1] - X[0, 0]) / mm_per_px
         sm = ndi.uniform_filter(rel, max(1, int(round(step))))
         out[side] = ndi.map_coordinates(sm, [row, col], order=1, cval=0.0)
-        if side == a.logo_side.upper():
-            foot = ndi.map_coordinates(sil.astype(np.float32), [row, col], order=1, cval=0.0) > 0.5
+        if side in a.logo_side.upper():
+            foot[side] = ndi.map_coordinates(sil.astype(np.float32), [row, col], order=1, cval=0.0) > 0.5
     return out, foot
 
 
