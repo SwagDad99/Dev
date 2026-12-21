@@ -111,7 +111,7 @@ python3 heights.py "1911 - 2oz.3mf" out/heights.npz --rotate-y 14
 python3 texture.py out/heights.npz out/heights.npz --erase-circle 117.7 -13.75 2.0 A \
         --erase-circle 118.1 -13.8 2.0 B --panel 117.9 -12.7 12.9 4.7 13.6 \
         --keep-diamond 0 10.95 4.6 6.6 --keep-diamond 0 -10.6 4.6 6.6 \
-        --logo gnome.jpg 118.6 -13.6 6.5 --logo-angle 12.9 --logo-clear 0   # SwagDad gnome, side A grip
+        --logo gnome.jpg 118.6 -13.6 6.5 --logo-angle 12.9 --logo-clear 0 --logo-side AB   # gnome, both grips
 python3 build_mold.py out/heights.npz out --scale 1 --board-x 66 --board-y 55 --thickness 12.7 \
         --ybase 43.5 --pins auto --base-band 3
 python3 cam.py out A && python3 cam.py out B
