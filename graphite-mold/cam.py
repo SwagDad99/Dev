@@ -136,8 +136,9 @@ def num(v):
 class Program:
     """Accumulates G-code and a rough run-time estimate."""
 
-    def __init__(self, header):
+    def __init__(self, header, pause=False):
         self.L = list(header) + ['G21', 'G90', 'G94', 'G17']
+        self.pause = pause
         self.minutes = 0.0
         self.straight_entries = 0
         self.pos = np.array([0.0, 0.0, SAFE])
@@ -148,7 +149,7 @@ class Program:
             self.rapid(z=SAFE)
             self.L.append('M5')
         self.L.append(f'M6 T{t["n"]}')
-        if t['n'] != 1:          # pause after the tool is measured, spindle still off, for a paper test
+        if t['n'] != 1 and self.pause:   # optional pause after the tool is measured, spindle still off, for a paper test
             self.L += [f'(PAUSE FOR PAPER TEST of T{t["n"]}: spindle is OFF. Lay paper on an uncut spot,)',
                        '(jog to about Z1, step down 0.05 mm until the paper just drags. Work Z should read)',
                        '(about 0.1 mm. Do NOT re-zero. If off by more than 0.1 mm, stop the job and check the zero.)',
@@ -262,6 +263,8 @@ def main():
                     help='cutting data profile (default wood); also written into the file header')
     ap.add_argument('--out', help='output file name (default Mold_Half_<H>_complete.nc)')
     ap.add_argument('--reach', type=float, default=T2['reach'], help='T2 reach below the shank, mm (default 3.0)')
+    ap.add_argument('--paper-pause', action='store_true',
+                    help='stop with M600 after each tool change after T1 (spindle off) for a paper test')
     args = ap.parse_args()
     outdir, H = args.outdir, args.half.upper()
     T1.update(PROFILES[args.material]['T1'])
@@ -349,7 +352,7 @@ def main():
         f'(Entries ramp at {RAMP_DEG:g} deg max, pin holes helical. Auto Leveling off, probe Z0 on the top face.)',
         f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{BY:g})',
         f'(Board {BX:g} x {BY:g} x {T:g} mm, model scale {lay["scale"]:.3f})',
-    ])
+    ], pause=args.paper_pause)
 
     # ================= op 1, T1: roughing + pin holes =================
     prog.tool(T1, 'OPERATION 1 - T1 3.175mm FLAT: ROUGHING + PIN HOLES')

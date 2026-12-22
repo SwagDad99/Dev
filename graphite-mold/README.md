@@ -79,6 +79,7 @@ Steps one at a time:
 | `preview.py OUTDIR` | Writes `OUTDIR/toolpath_preview.png` |
 | `stack_halves.py OUTDIR STOCK_X STOCK_Y` | Puts both halves on one piece of stock (see below) |
 | `texture.py HEIGHTS.npz OUT.npz --panel ... --logo IMG CX CZ HEIGHT` | Adds checkering to a panel (e.g. double-diamond grips) and/or a raised logo before `build_mold.py` |
+| `pin_test.py OUT.nc --layout layout.json --pin 2` | One pin hole only, to test the pin fit in graphite before the full cut |
 | `place_halves.py OUTDIR STOCK_X STOCK_Y SLOT...` | Places any number of halves on the stock, turned in 90 degree steps |
 
 Cutting speeds and step sizes are the `T1` / `T2` dictionaries at the top of `cam.py`.
@@ -137,8 +138,8 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
 ## Carvera Air setup
 
 - **Auto Leveling off** unless you want it, and probe Z0 on the top face of the stock.
-- **Paper-test pause:** after `M6 T2` and `M6 T3` the file pauses with `M600` (spindle off, after the
-  bit is measured). Jog to an uncut spot, step down until paper drags (work Z about 0.1), do not re-zero,
+- **Paper-test pause (off by default, `cam.py --paper-pause`):** after `M6 T2` and `M6 T3` the file pauses
+  with `M600` (spindle off, after the bit is measured). Jog to an uncut spot, step down until paper drags (work Z about 0.1), do not re-zero,
   raise to Z10 or higher, then Resume. Checked against the community firmware; confirm on stock firmware.
 
 - **Work zero:** X0 Y0 at the board's **front-left corner**, Z0 on the **top face**. The pour edge goes at the back.
