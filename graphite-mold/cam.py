@@ -348,7 +348,7 @@ def main():
         '(TOOLS - library rack numbers:)',
         f'(  T1 = #{T1["lib"]} {T1["name"]} : roughing + alignment pin holes)',
         f'(  T2 = #{T2["lib"]} {T2["name"]} : finishing' + (' + vents)' if vents else ')'),
-    ] + ([f'(  T3 = #{T3["lib"]} {T3["name"]} : logo detail. Paper-test Z before T3 as on the coin)'] if detail else []) + [
+    ] + ([f'(  T3 = #{T3["lib"]} {T3["name"]} : logo detail)'] if detail else []) + [
         f'(Entries ramp at {RAMP_DEG:g} deg max, pin holes helical. Auto Leveling off, probe Z0 on the top face.)',
         f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{BY:g})',
         f'(Board {BX:g} x {BY:g} x {T:g} mm, model scale {lay["scale"]:.3f})',

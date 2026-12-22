@@ -50,6 +50,10 @@ def parse():
                          'raise it for a slanted base')
     ap.add_argument('--pin-d', type=float, default=4.1, help='alignment pin hole diameter, mm (default 4.1: 4 mm pins slide in)')
     ap.add_argument('--pin-depth', type=float, default=10.0, help='alignment pin hole depth, mm (default 10: half of a 20 mm pin)')
+    ap.add_argument('--feeder-d', nargs=2, type=float, default=[6.0, 13.0], metavar=('D_PART', 'D_EDGE'),
+                    help='direct pour: funnel diameter where it meets the part and at the pour edge, mm '
+                         '(default 6 13). To feed shrinkage, make D_PART about as thick as the section it feeds '
+                         'and the funnel volume about a third of the part')
     ap.add_argument('--vent-w', type=float, default=1.2, help='vent width, mm (default 1.2)')
     ap.add_argument('--vent-d', type=float, default=0.4, help='vent depth, mm (default 0.4)')
     return ap.parse_args()
@@ -75,7 +79,8 @@ def auto_pins(BX, BY, MX, MY, cavity, a, cx, ry0, ry1, gate_x, vents, step=0.25)
     blocked |= cavity[np.ix_(ri, ci)] & insy[:, None] & inside[None, :]
     def rect(x0, x1, y0, y1):
         return (GX >= x0) & (GX <= x1) & (GY >= y0) & (GY <= y1)
-    blocked |= rect(cx - 6.5, cx + 6.5, min(ry0, a.ybase), BY)                 # sprue / funnel
+    fr = max(a.feeder_d) / 2
+    blocked |= rect(cx - fr, cx + fr, min(ry0, a.ybase), BY)                   # sprue / funnel
     if ry1 > ry0:
         blocked |= rect(min(gate_x + [cx]) - 2, max(gate_x + [cx]) + 2, ry0, ry1)  # runner
         for g in gate_x:
@@ -199,7 +204,10 @@ def main():
         # pour straight into the base: a funnel from the pour edge down into the middle of the foot
         cx = gate_x[0]
         ry0 = ry1 = gy0
-        gating = cone_y(gy0, BY + 0.5, 3.0, 6.5, cx)
+        gating = cone_y(gy0, BY + 0.5, a.feeder_d[0] / 2, a.feeder_d[1] / 2, cx)
+        fv = np.pi * (BY + 0.5 - gy0) / 12 * (a.feeder_d[0] ** 2 + a.feeder_d[0] * a.feeder_d[1] + a.feeder_d[1] ** 2)
+        pv = S ** 3 * np.nansum(np.where(hit, hf['ymax'] - hf['ymin'], 0)) * (xs[1] - xs[0]) * (hf['zs'][1] - hf['zs'][0])
+        print(f'feeder {BY - gy0:.1f} mm long, {fv / 1000:.2f} cm3 = {100 * fv / pv:.0f}% of the part ({pv / 1000:.2f} cm3)')
     else:
         cx = BX / 2
         ry0, ry1 = a.ybase + 4, a.ybase + 8
@@ -215,7 +223,7 @@ def main():
         return MX[col], a.ybase - S * np.median(zz)     # median: always on a real part of the cavity
     lx, ly = tip(cols[0])
     rx, ry = tip(cols[-1])
-    sprue_clear = 6.5 + 3.0
+    sprue_clear = max(a.feeder_d) / 2 + 3.0
     vlx = min(feet[0][0] - 5.0, cx - sprue_clear)
     vrx = max(feet[-1][1] + 5.0, cx + sprue_clear)
     # outer corners of the base, read from the cavity itself (a slanted base has no flat row to aim at)

@@ -79,6 +79,7 @@ Steps one at a time:
 | `preview.py OUTDIR` | Writes `OUTDIR/toolpath_preview.png` |
 | `stack_halves.py OUTDIR STOCK_X STOCK_Y` | Puts both halves on one piece of stock (see below) |
 | `texture.py HEIGHTS.npz OUT.npz --panel ... --logo IMG CX CZ HEIGHT` | Adds checkering to a panel (e.g. double-diamond grips) and/or a raised logo before `build_mold.py` |
+| `turn.py HEIGHTS.npz OUT.npz --deg 9` | Turns the part in the mold plane (after texture.py) to fit a smaller block |
 | `pin_test.py OUT.nc --layout layout.json --pin 2` | One pin hole only, to test the pin fit in graphite before the full cut |
 | `place_halves.py OUTDIR STOCK_X STOCK_Y SLOT...` | Places any number of halves on the stock, turned in 90 degree steps |
 
@@ -166,3 +167,19 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
 - **Vent width:** the 1 mm ball cuts vents 1.0 mm wide, not the 1.2 mm in the STL.
 - **Pin fit:** 4.0 mm holes may be tight on real 4 mm dowels. Test one hole first, or use `--pin-d 4.05`.
 - **Not machine-verified:** the toolpaths come from this simulation, not from Makera CAM. Dry-run them first.
+
+### 1 ozt 1911 on a 50 x 50 x 20 mm graphite block (one block per half)
+
+```bash
+S=0.7937   # 1 ozt; checkering pitch/depth divided by S so the mold still gets 0.9 / 0.25 mm
+python3 texture.py out/heights.npz out/tex.npz --erase-circle 117.7 -13.75 2.0 A --erase-circle 118.1 -13.8 2.0 B \
+        --panel 117.9 -12.7 12.9 4.7 13.6 --keep-diamond 0 10.95 4.6 6.6 --keep-diamond 0 -10.6 4.6 6.6 --sides AB \
+        --pitch 1.134 --depth 0.315 --logo gnome.jpg 118.6 -13.6 6.5 --logo-angle 12.9 --logo-clear 0 --logo-side AB
+python3 turn.py out/tex.npz out/turn.npz --deg 9
+echo '{"halves":{"A":{"pins":[[4.2,4.2],[45.8,43.8]]}}}' > out/pins2.json     # 2 pins, opposite corners, offset
+python3 build_mold.py out/turn.npz out --scale $S --board-x 50 --board-y 50 --thickness 20 --ybase 39.7 \
+        --base-band 3 --pins-from out/pins2.json --pin-d 4.1 --pin-depth 10.2 --feeder-d 8.8 13.8
+python3 cam.py out A --material graphite && python3 cam.py out B --material graphite
+python3 pin_test.py out/pin_test.nc --layout out/layout.json --half A --pin 0
+```
+The feeder (8.8 mm at the butt, 13.8 mm at the edge, 13 mm long) holds about 45% of the gun's volume, to feed shrinkage.
