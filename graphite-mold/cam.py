@@ -147,7 +147,14 @@ class Program:
         if t['n'] != 1:
             self.rapid(z=SAFE)
             self.L.append('M5')
-        self.L += [f'M6 T{t["n"]}', f'M3 S{t["rpm"]}', 'G4 S3']
+        self.L.append(f'M6 T{t["n"]}')
+        if t['n'] != 1:          # pause after the tool is measured, spindle still off, for a paper test
+            self.L += [f'(PAUSE FOR PAPER TEST of T{t["n"]}: spindle is OFF. Lay paper on an uncut spot,)',
+                       '(jog to about Z1, step down 0.05 mm until the paper just drags. Work Z should read)',
+                       '(about 0.1 mm. Do NOT re-zero. If off by more than 0.1 mm, stop the job and check the zero.)',
+                       '(Raise to Z10 or higher and remove the paper BEFORE pressing Resume.)',
+                       'M600']
+        self.L += [f'M3 S{t["rpm"]}', 'G4 S3']
         self.rapid(z=SAFE_START)
 
     def rapid(self, x=None, y=None, z=None):

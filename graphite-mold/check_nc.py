@@ -8,6 +8,7 @@ Each file must have:
   * the spindle stopped (M5) before every tool change after the first
   * exactly one M30, and it is the last command in the file
   * no cutting move (G1/G2/G3) before the first tool call
+  * every M600 pause (paper test after a tool change) comes with the spindle off
   * no nested or unclosed parentheses in comments (the controller cannot parse them)
 """
 import re
@@ -51,6 +52,9 @@ def check(path):
             if spindle:
                 errors.append(f'line {n}: tool change with the spindle running (no M5)')
             tool, spindle = l, False
+        elif re.match(r'^M600\b', l):
+            if spindle:
+                errors.append(f'line {n}: M600 pause with the spindle running')
         elif re.match(r'^M0?3\b', l):
             spindle = True
         elif re.match(r'^M0?5\b', l):

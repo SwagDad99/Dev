@@ -27,7 +27,7 @@ def toolpaths(path):
         line = re.sub(r'\(.*?\)', '', raw).strip()
         if not line:
             continue
-        if line.startswith('M6'):
+        if re.match(r'M0?6\b', line):
             tool = int(re.search(r'T(\d+)', line).group(1))
             continue
         g = line.split()[0]

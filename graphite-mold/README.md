@@ -137,8 +137,9 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
 ## Carvera Air setup
 
 - **Auto Leveling off** unless you want it, and probe Z0 on the top face of the stock.
-- **Before T2:** check the depth in a roughed pocket and paper-test the ball nose on the top face.
-- **Before T3:** paper-test the V-bit on the top face, as on the coin.
+- **Paper-test pause:** after `M6 T2` and `M6 T3` the file pauses with `M600` (spindle off, after the
+  bit is measured). Jog to an uncut spot, step down until paper drags (work Z about 0.1), do not re-zero,
+  raise to Z10 or higher, then Resume. Checked against the community firmware; confirm on stock firmware.
 
 - **Work zero:** X0 Y0 at the board's **front-left corner**, Z0 on the **top face**. The pour edge goes at the back.
 - **Holding the board:** double-sided tape plus edge stops works best. The pin holes are 10 mm in from
