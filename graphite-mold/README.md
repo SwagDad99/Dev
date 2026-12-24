@@ -74,6 +74,7 @@ Steps one at a time:
 | Script | Does |
 |---|---|
 | `heights.py MODEL OUT.npz` | Ray-casts the model into a two-sided heightfield (`--res`, default 0.077 mm) |
+| `label.py OUT.nc A\|B --x X --y Y` | Engraves an A or B on the flat face with #304, 8 mm high and 0.3 mm deep, to tell the halves apart |
 | `build_mold.py HEIGHTS.npz OUTDIR` | Builds both halves and writes `layout.json`. Options: `--scale`, `--board`, `--thickness`, `--min-floor`, `--ybase`, `--pin-d`, `--pin-depth`, `--vent-w`, `--vent-d` |
 | `cam.py OUTDIR A\|B` | Toolpaths for one half, simulates the cut, and reports run time, gouges and material left. Option: `--reach` |
 | `check_nc.py FILE.nc ...` | Checks the tool calls and program end (exit code 1 on a problem) |
