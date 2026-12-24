@@ -146,12 +146,12 @@ python3 cam.py out B --material graphite --conservative            # whole half:
 python3 cam.py out A --material graphite --conservative --resume   # T1 already cut: 5 tools, renumbered from T1
 ```
 
-- Two cheap corn bits (#406 2 mm, #902 1 mm) clear the narrow spots, #207 (2 mm ball) does most of the finishing,
+- Two cheap corn bits (#907 2 mm, #406 1 mm) clear the narrow spots, #207 (2 mm ball) does most of the finishing,
   #202 (1 mm ball) cuts only the fine detail and vents, and #304 cuts the logo.
 - Every layer is measured from the simulated material, so no pass is deeper than the tool's `stepdown` (square to the
   surface) and none reaches more than about `drop` down a steep wall. The shank is kept clear of standing graphite too.
 - T numbers run in order within each file, so the same bit can have a different T number in each. Go by the rack number.
-- Expect about 3.5 hours per half for the 1 ozt 1911.
+- Feeds are set low on purpose, close to the ones used on metal jobs. Expect 5 to 6 hours per half for the 1 ozt 1911.
 
 ## Carvera Air setup
 

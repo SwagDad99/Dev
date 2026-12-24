@@ -59,17 +59,18 @@ PROFILES = {
 # --conservative (graphite): no pass ever bites more than STEPDOWN below what is really there. Two cheap corn bits
 # clear the spots the 1/8in flat could not enter, then the ball bits and the V-bit only take a thin skin.
 # T numbers are filled in per file, in order, so --resume files start with T1 again.
+# Feeds follow Don's own metal jobs (1/8in flat 180-210 mm/min, V-bit 100 with 40 plunge): slow, for bit life and finish.
 SAFE_TOOLS = [
-    dict(kind='flat', lib='406', name='2.0mm HOZLY corn, 10mm flute, was #907', use='clearing narrow spots', r=1.0, reach=9.5,
-         rpm=12000, feed=400, plunge=200, stepover=0.5, stepdown=0.25, drop=0.5, stock=0.15, tol=0.3),
-    dict(kind='flat', lib='902', name='1.0mm HOZLY corn, 7mm flute', use='clearing tight corners', r=0.5, reach=6.8,
-         rpm=12000, feed=300, plunge=120, stepover=0.3, stepdown=0.12, drop=0.3, stock=0.12, tol=0.3),
+    dict(kind='flat', lib='907', name='2.0mm HOZLY corn, 10mm flute', use='clearing narrow spots', r=1.0, reach=9.5,
+         rpm=12000, feed=250, plunge=120, stepover=0.5, stepdown=0.25, drop=0.5, stock=0.15, tol=0.3),
+    dict(kind='flat', lib='406', name='1.0mm HOZLY corn, 7mm flute', use='clearing tight corners', r=0.5, reach=6.8,
+         rpm=12000, feed=180, plunge=70, stepover=0.3, stepdown=0.12, drop=0.3, stock=0.12, tol=0.3),
     dict(kind='ball', lib='207', name='2mm ball nose 2FL, 12mm flute', use='smooth finishing', r=1.0, reach=10.0,
-         rpm=12000, feed=450, plunge=250, stepover=0.25, stepdown=0.25, drop=0.6, stock=0.0, tol=0.04),
+         rpm=12000, feed=280, plunge=150, stepover=0.25, stepdown=0.25, drop=0.6, stock=0.0, tol=0.04),
     dict(kind='ball', lib='202', name='1mm ball nose for metal 2FL, 3mm flute', use='fine detail', r=0.5, reach=2.8,
-         rpm=12000, feed=350, plunge=150, stepover=0.15, stepdown=0.15, drop=0.35, stock=0.0, tol=0.03, vent_feed=200),
+         rpm=12000, feed=210, plunge=90, stepover=0.15, stepdown=0.15, drop=0.35, stock=0.0, tol=0.03, vent_feed=120),
     dict(kind='vbit', lib='304', name=PROFILES['graphite']['T3']['name'], use='logo detail', tip=0.05, half_angle=30,
-         rpm=12000, feed=150, plunge=60, stepover=0.1, stepdown=0.1, drop=0.2, stock=0.0, tol=0.01),
+         rpm=12000, feed=100, plunge=40, stepover=0.1, stepdown=0.1, drop=0.2, stock=0.0, tol=0.01),
 ]
 T1, T2, T3 = (dict(PROFILES['wood'][k]) for k in ('T1', 'T2', 'T3'))
 
