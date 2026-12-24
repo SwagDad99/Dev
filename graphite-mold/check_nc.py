@@ -3,7 +3,9 @@
 Usage:  python check_nc.py FILE.nc [FILE.nc ...]     (exit code 1 if any check fails)
 
 Each file must have:
-  * one to six M6 calls, each with a 3-digit rack number as its T number, no bit called twice in a row
+  * one to six M6 calls numbered T1, T2, T3 ... in order (the light strip shows segments for T1 to T6 only), each with
+    its 3-digit rack number in the comment: M6 T2 (RACK 407 = ...)
+  * M493.2 T-1 right before every M6, so a number left loaded by an earlier job cannot skip the change and measuring
   * vacuum on (M851) before any cutting move, and off (M852) at every tool change and at the end
   * a spindle start (M3 S...) after each M6, before any cutting move
   * the spindle stopped (M5) before every tool change after the first
@@ -40,8 +42,16 @@ def check(path):
     tools = [re.search(r'T(\d+)', l).group(1) if re.search(r'T(\d+)', l) else '?' for _, l in m6]
     if not 1 <= len(m6) <= 6:
         errors.append(f'expected 1 to 6 M6 calls, found {len(m6)}')
-    elif not all(re.fullmatch(r'[1-9]\d\d', t) for t in tools) or any(a == b for a, b in zip(tools, tools[1:])):
-        errors.append(f'expected 3-digit rack numbers after M6, no repeats, found {tools}')
+    elif tools != [str(i) for i in range(1, len(m6) + 1)]:
+        errors.append(f'expected M6 T1, T2, T3 ... in order, found {tools}')
+    raw_m6 = [raw.strip() for raw in open(path) if raw.upper().startswith('M6 ')]
+    racks = [re.fullmatch(r'M6 T\d \(RACK ([1-9]\d\d) = [^()]+\)', raw) for raw in raw_m6]
+    if len(raw_m6) != len(m6) or not all(racks):
+        errors.append('every M6 line needs its rack number: M6 T2 (RACK 407 = name)')
+    elif any(a[1] == b[1] for a, b in zip(racks, racks[1:])):
+        errors.append('the same rack number is called twice in a row')
+    if any(re.match(r'^M0?6\b', l) and (i == 0 or lines[i - 1][1] != 'M493.2 T-1') for i, (_, l) in enumerate(lines)):
+        errors.append('M6 without M493.2 T-1 right before it: the machine may skip the tool change')
     if len(m30) != 1:
         errors.append(f'expected 1 M30, found {len(m30)}')
     elif m30[0][0] != lines[-1][0]:

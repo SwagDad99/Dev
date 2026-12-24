@@ -35,19 +35,19 @@ narrow slots that the 1 mm ball cannot finish with only 3 mm of reach (see [Limi
 ## Each NC file
 
 1. Header comments listing both tools and the work zero.
-2. **Operation 1, `M6 T101`**, 3.175 mm (1/8") 2-flute flat end mill: roughing in 0.6 mm steps, leaving
+2. **Operation 1, `M6 T1`, rack #101**, 3.175 mm (1/8") 2-flute flat end mill: roughing in 0.6 mm steps, leaving
    0.15 mm, then the four pin holes as helical (spiral) cuts.
-3. **Tool change:** a `TOOL CHANGE` comment, spindle off (`M5`), vacuum off (`M852`), then `M6 T206`.
-4. **Operation 2, `M6 T206`**, 1.0 mm ball end mill: two finishing passes (along X, then along Y) over
+3. **Tool change:** a `TOOL CHANGE` comment, spindle off (`M5`), vacuum off (`M852`), then `M6 T2`.
+4. **Operation 2, `M6 T2`, rack #206**, 1.0 mm ball end mill: two finishing passes (along X, then along Y) over
    the cavity, sprue, runner and gates. On half A the vents are traced last, each starting off the
    board edge.
 5. **Only when the half has a logo** (from `texture.py --logo`): another tool change, then
-   **Operation 3, `M6 T304`**, the 0.1 mm 60 degree V-bit (#304): rests the logo area the ball could not
+   **Operation 3, `M6 T3`, rack #304**, the 0.1 mm 60 degree V-bit (#304): rests the logo area the ball could not
    form, in layers no deeper than 0.2 mm (wood) below what the ball left.
 6. Lift straight up to Z10, spindle off, vacuum off, and a single `M30`. There is no move back to X0 Y0, so nothing can
    run into a clamp on the way.
 
-`check_nc.py` confirms each file has one to six `M6` calls with 3-digit rack numbers and one `M30` as the last command,
+`check_nc.py` confirms each file has one to six `M6` calls numbered in order with the rack number on each, and one `M30` as the last command,
 that the spindle and vacuum are off for every tool change and on for every cut, and that no comment has nested
 parentheses. `make_mold.sh` runs it automatically and stops on a failure.
 
@@ -133,11 +133,15 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
 - **Material profiles:** `cam.py --material wood|graphite` picks the depth of cut and feeds (graphite is
   more cautious until a test cut says otherwise) and writes the material into the header. Name files with
   the part, set, half and material, e.g. `1911_set1_A_Wood.nc`.
-- **The T number is the rack number.** `M6 T407` asks for bit 407, so the machine's own prompt and tool display show it.
-  In the Air's firmware source (Makera 1.0.9 and the community build), a manual tool change accepts any T number, waits for
-  the change and then measures the bit. Reserved: 0, 9999, and 999990 and up (probes).
-  `M6` does nothing when that number is already loaded. After replacing a broken bit with one of the same number,
-  measure it with `M491` before running again.
+- **T numbers run 1, 2, 3 ... in order, for the light strip.** In the Air's firmware source (Makera 1.0.9 and the community
+  build) a tool change lights segments only for T1 to T6: one, two or three segments, then 3 + 1, 3 + 2 and 3 + 3 for
+  T4 to T6. Any other number blinks the whole strip. The lights and the on-screen prompt use the same number, so the prompt
+  cannot show the rack number at the same time.
+- **Rack numbers** are in the comment on the `M6` line, `M6 T2 (RACK 407 = 2.0mm HOZLY corn, 10mm flute)`, and in the
+  header. Put them in the file name too, in order (`1911_1oz_B_101-407-406-207-202-304_Graphite.nc`): Makera's
+  controller app shows the file name while the job runs.
+- **`M493.2 T-1` before every `M6`** clears the loaded tool. Without it `M6` does nothing when that number is still loaded
+  from an earlier job, so the bit would be neither changed nor measured.
 - **Vacuum on the external output:** `M851 S100` right after each spindle start, `M852` after each `M5`, so it is off while a
   bit is changed and measured and at the end. After an abort or E-stop it may stay on with the Makera firmware: send `M852`.
 - Each tool starts with `G0 Z10`, crosses to its first cut at Z10, and only then comes down.
@@ -152,13 +156,17 @@ was a bite of up to 2.6 mm deep, and it broke a 1 mm bit 11 seconds into its fir
 
 ```bash
 python3 cam.py out B --material graphite --conservative            # whole half: 6 tools
-python3 cam.py out A --material graphite --conservative --resume   # T101 work already cut: 5 tools
+python3 cam.py out B --material graphite --conservative --trim     # less finishing: 4 tools
+python3 cam.py out A --material graphite --conservative --resume   # #101 work already cut: 5 tools
 ```
 
 - Two cheap corn bits (#407 2 mm, #406 1 mm) clear the narrow spots, #207 (2 mm ball) does most of the finishing,
   #202 (1 mm ball) cuts only the fine detail and vents, and #304 cuts the logo.
 - Every layer is measured from the simulated material, so no pass is deeper than the tool's `stepdown` (square to the
   surface) and none reaches more than about `drop` down a steep wall. The shank is kept clear of standing graphite too.
+- `--trim` is for testing how much finishing a silver pour needs. It leaves out both corn bits, spaces #207's passes 0.5 mm
+  apart and sends #202 only where #207 cannot reach. Bites, feeds, pin holes and the flat face are unchanged. Smooth areas
+  keep light tool lines and shallow grooves such as the slide serrations come out softer. The 1 ozt 1911 drops from 5 h 07 to 3 h 24.
 - Feeds are set low on purpose, close to the ones used on metal jobs. Expect 5 to 6 hours per half for the 1 ozt 1911.
 
 ## Carvera Air setup

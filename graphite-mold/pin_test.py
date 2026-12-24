@@ -46,15 +46,15 @@ def main():
 
     prog = cam.Program([
         f'(PIN FIT TEST - one alignment pin hole, {d:g} mm x {depth:g} mm deep. Material: {a.material.upper()})',
-        '(TOOLS - T numbers are the library rack numbers:)',
-        f'(  T{t["n"]} = {t["name"]} : helical pin hole)',
+        '(TOOLS - RACK = library rack number:)',
+        f'(  T1 = RACK {t["n"]} = {t["name"]} : helical pin hole)',
         f'(Hole at {where}. Helix at {cam.RAMP_DEG:g} deg. Auto Leveling off, probe Z0 on the top face.)',
         '(WCS: X0 Y0 = front-left corner of the mold block, Z0 = top of the block)',
     ])
     prog.tool(t, f'PIN HOLE {d:g} x {depth:g} mm')
     prog.helix_hole(x, y, d, depth, t['R'], t['plunge'])
     prog.finish(a.out, (lay["board_x"], lay["board_y"]) if lay else None)
-    print(f'{a.out}: hole {d:g} x {depth:g} mm at {where}, T{t["n"]}, {prog.minutes:.1f} min')
+    print(f'{a.out}: hole {d:g} x {depth:g} mm at {where}, rack {t["n"]}, {prog.minutes:.1f} min')
 
 
 if __name__ == '__main__':
