@@ -87,7 +87,7 @@ def main():
         'B': (lambda x, y: (ox + bx - x, yb0 + by - y), lambda i, j: (-i, -j), b_note),
     }
     fig, ax = plt.subplots(figsize=(7, 7 * sy / sx))
-    colors = {1: '#e8710a', 2: '#1a73e8'}
+    colors = {101: '#e8710a', 206: '#1a73e8'}
     for H, (fxy, fij, note) in jobs.items():
         src = os.path.join(outdir, f'Mold_Half_{H}_complete.nc')
         dst = os.path.join(outdir, f'Stock_Half_{H}.nc')
@@ -95,7 +95,7 @@ def main():
         lines.insert(0, f'(Stock {sx:g} x {sy:g} mm. {note})')
         open(dst, 'w').write('\n'.join(lines) + '\n')
         for tool, sg in sorted(toolpaths(dst).items(), reverse=True):
-            ax.add_collection(LineCollection(sg, colors=colors.get(tool, 'k'), linewidths=0.3 if tool == 1 else 0.15))
+            ax.add_collection(LineCollection(sg, colors=colors.get(tool, 'k'), linewidths=0.3 if tool == 101 else 0.15))
         print('wrote', dst)
     ax.plot([0, sx, sx, 0, 0], [0, 0, sy, sy, 0], 'k-', lw=1)
     for x0, y0 in ((ox, ya), (ox, yb0)):

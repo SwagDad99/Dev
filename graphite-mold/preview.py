@@ -2,7 +2,7 @@
 
 Usage:  python preview.py OUTDIR [OUT.png]      (default OUTDIR/toolpath_preview.png)
 
-One row per half: the toolpaths from the NC file (T1 roughing/pins in orange, T2 finishing/vents
+One row per half: the toolpaths from the NC file (#101 roughing/pins in orange, #206 finishing/vents
 in blue, rapids hidden), the simulated cut depth, and the material the cut leaves behind
 (narrow slots the 1 mm ball cannot reach show up bright).
 """
@@ -57,19 +57,19 @@ def main():
     bx, by = lay['board_x'], lay['board_y']
     halves = [h for h in 'AB' if os.path.exists(os.path.join(outdir, f'sim_{h}.npz'))]
     fig, ax = plt.subplots(len(halves), 3, figsize=(17, 5.6 * len(halves)), squeeze=False)
-    colors = {1: '#e8710a', 2: '#1a73e8'}
+    colors = {101: '#e8710a', 206: '#1a73e8'}
     for r, H in enumerate(halves):
         d = np.load(os.path.join(outdir, f'sim_{H}.npz'))
         h, s, gx, gy = d['h'], d['sim'], d['gx'], d['gy']
         ext = [gx[0], gx[-1], gy[0], gy[-1]]
         a = ax[r, 0]
         for tool, sg in sorted(toolpaths(os.path.join(outdir, f'Mold_Half_{H}_complete.nc')).items(), reverse=True):
-            a.add_collection(LineCollection(sg, colors=colors.get(tool, 'k'), linewidths=0.35 if tool == 1 else 0.2,
+            a.add_collection(LineCollection(sg, colors=colors.get(tool, 'k'), linewidths=0.35 if tool == 101 else 0.2,
                                             label=f'T{tool}', alpha=0.8))
         a.plot([0, bx, bx, 0, 0], [0, 0, by, by, 0], 'k-', lw=1)
         a.set_xlim(-4, bx + 4); a.set_ylim(-4, by + 4); a.set_aspect('equal')
         a.legend(loc='lower center', ncol=2, fontsize=8)
-        a.set_title(f'Half {H}: toolpaths (T1 orange, T2 blue)  T1 {float(d["t1"]):.0f} + T2 {float(d["t2"]):.0f} min')
+        a.set_title(f'Half {H}: toolpaths (#101 orange, #206 blue)  #101 {float(d["t1"]):.0f} + #206 {float(d["t2"]):.0f} min')
         a.annotate('POUR EDGE', (bx / 2, by + 1), ha='center', va='bottom', fontsize=8)
         im = ax[r, 1].imshow(np.where(h < -40, np.nan, -s), origin='lower', extent=ext, cmap='viridis_r', vmin=0)
         ax[r, 1].set_title(f'Half {H}: simulated cut depth (mm)')

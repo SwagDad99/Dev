@@ -79,7 +79,7 @@ def main():
             if x1 < x2 + w2 - 1e-6 and x2 < x1 + w1 - 1e-6 and y1 < y2 + h2 - 1e-6 and y2 < y1 + h1 - 1e-6:
                 sys.exit(f'{n1} and {n2} overlap')
     fig, ax = plt.subplots(figsize=(7, 7 * sy / sx))
-    colors = {1: '#e8710a', 2: '#1a73e8'}
+    colors = {101: '#e8710a', 206: '#1a73e8'}
     for name, half, x, y, rot, fxy, fij, w, h in slots:
         note = f'{name}: half {half} in X{x:g}-{x + w:g} Y{y:g}-{y + h:g}, turned {rot} deg'
         lines = transform(open(os.path.join(outdir, f'Mold_Half_{half}_complete.nc')).readlines(), fxy, fij, note)
@@ -87,7 +87,7 @@ def main():
         dst = os.path.join(outdir, f'{name}.nc')
         open(dst, 'w').write('\n'.join(lines) + '\n')
         for tool, sg in sorted(toolpaths(dst).items(), reverse=True):
-            ax.add_collection(LineCollection(sg, colors=colors.get(tool, 'k'), linewidths=0.3 if tool == 1 else 0.15))
+            ax.add_collection(LineCollection(sg, colors=colors.get(tool, 'k'), linewidths=0.3 if tool == 101 else 0.15))
         ax.plot([x, x + w, x + w, x, x], [y, y, y + h, y + h, y], 'r--', lw=0.8)
         ax.annotate(name, (x + 1, y + h - 4), color='r', fontsize=8)
         print(f'wrote {dst}  ({note})')

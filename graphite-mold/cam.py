@@ -32,6 +32,9 @@ SAFE, CLEAR = 3.0, 1.0           # rapid height / retract height above the board
 #  * never plunge straight into material: every entry ramps in at RAMP_DEG or shallower
 #    (the coin files ramp 0.1 mm over 3 mm, about 2 degrees); pin holes are helical at the same angle
 #  * start each tool with a G0 Z10 safe lift before the first X/Y move
+#  * every M6 uses the bit's rack number as its T number (M6 T407), so the machine asks for the bit by that number.
+#    The Air's manual tool change takes any number except 0, 9999 and 999990 up, which mean a probe.
+#  * vacuum: M851 S100 once the spindle is on, M852 before every tool change and at the end
 #  * cautious, material-specific depth of cut and feeds; tools named by the rack number in the library
 RAMP_DEG = 2.0
 SAFE_START = 10.0
@@ -42,26 +45,25 @@ SAFE_START = 10.0
 #   #304  Makera 60 deg single-flute engraving bit, 0.1 mm tip (the coin's finishing bit; brass ran 100 mm/min)
 PROFILES = {
     'wood': dict(
-        T1=dict(n=1, lib='101', name='1/8in 3.175mm flat end 2FL carbide', R=3.175 / 2, rpm=10000, feed=800,
+        T1=dict(n=101, lib='101', name='1/8in 3.175mm flat end 2FL carbide', R=3.175 / 2, rpm=10000, feed=800,
                 plunge=300, stepdown=0.5, stepover=1.2, stock=0.15),
-        T2=dict(n=2, lib='206', name='1mm ball nose 2FL, 4mm flute', r=0.5, reach=3.0, shankR=3.175 / 2,
+        T2=dict(n=206, lib='206', name='1mm ball nose 2FL, 4mm flute', r=0.5, reach=3.0, shankR=3.175 / 2,
                 rpm=10000, feed=600, plunge=200, stepover=0.18, vent_feed=300),
-        T3=dict(n=3, lib='304', name='60deg V-bit 0.1mm tip, 1FL engraving', tip=0.05, half_angle=30,
+        T3=dict(n=304, lib='304', name='60deg V-bit 0.1mm tip, 1FL engraving', tip=0.05, half_angle=30,
                 rpm=10000, feed=300, plunge=100, stepover=0.08, stepdown=0.2)),
     'graphite': dict(   # first-try values, more cautious than wood until a graphite test cut says otherwise
-        T1=dict(n=1, lib='101', name='1/8in 3.175mm flat end 2FL carbide', R=3.175 / 2, rpm=12000, feed=600,
+        T1=dict(n=101, lib='101', name='1/8in 3.175mm flat end 2FL carbide', R=3.175 / 2, rpm=12000, feed=600,
                 plunge=200, stepdown=0.3, stepover=1.0, stock=0.15),
-        T2=dict(n=2, lib='206', name='1mm ball nose 2FL, 4mm flute', r=0.5, reach=3.0, shankR=3.175 / 2,
+        T2=dict(n=206, lib='206', name='1mm ball nose 2FL, 4mm flute', r=0.5, reach=3.0, shankR=3.175 / 2,
                 rpm=12000, feed=500, plunge=150, stepover=0.15, vent_feed=250),
-        T3=dict(n=3, lib='304', name='60deg V-bit 0.1mm tip, 1FL engraving', tip=0.05, half_angle=30,
+        T3=dict(n=304, lib='304', name='60deg V-bit 0.1mm tip, 1FL engraving', tip=0.05, half_angle=30,
                 rpm=12000, feed=200, plunge=80, stepover=0.08, stepdown=0.15)),
 }
 # --conservative (graphite): no pass ever bites more than STEPDOWN below what is really there. Two cheap corn bits
 # clear the spots the 1/8in flat could not enter, then the ball bits and the V-bit only take a thin skin.
-# T numbers are filled in per file, in order, so --resume files start with T1 again.
 # Feeds follow Don's own metal jobs (1/8in flat 180-210 mm/min, V-bit 100 with 40 plunge): slow, for bit life and finish.
 SAFE_TOOLS = [
-    dict(kind='flat', lib='907', name='2.0mm HOZLY corn, 10mm flute', use='clearing narrow spots', r=1.0, reach=9.5,
+    dict(kind='flat', lib='407', name='2.0mm HOZLY corn, 10mm flute', use='clearing narrow spots', r=1.0, reach=9.5,
          rpm=12000, feed=250, plunge=120, stepover=0.5, stepdown=0.25, drop=0.5, stock=0.15, tol=0.3),
     dict(kind='flat', lib='406', name='1.0mm HOZLY corn, 7mm flute', use='clearing tight corners', r=0.5, reach=6.8,
          rpm=12000, feed=180, plunge=70, stepover=0.3, stepdown=0.12, drop=0.3, stock=0.12, tol=0.3),
@@ -176,18 +178,19 @@ class Program:
         self.pos = np.array([0.0, 0.0, SAFE])
 
     def tool(self, t, banner):
-        self.L += ['', f'(===== {banner} =====)', f'(T{t["n"]} = library #{t["lib"]}: {t["name"]})']
-        if t['n'] != 1:
+        self.L += ['', f'(===== {banner} =====)', f'(T{t["n"]}: {t["name"]})']
+        first = not any(l.startswith('M6 ') for l in self.L)
+        if not first:
             self.rapid(z=SAFE)
             self.L.append('M5')
-        self.L.append(f'M6 T{t["n"]}')
-        if t['n'] != 1 and self.pause:   # optional pause after the tool is measured, spindle still off, for a paper test
+        self.L += ['M852', f'M6 T{t["n"]}']          # vacuum off while the tool is changed and measured
+        if not first and self.pause:   # optional pause after the tool is measured, spindle still off, for a paper test
             self.L += [f'(PAUSE FOR PAPER TEST of T{t["n"]}: spindle is OFF. Lay paper on an uncut spot,)',
                        '(jog to about Z1, step down 0.05 mm until the paper just drags. Work Z should read)',
                        '(about 0.1 mm. Do NOT re-zero. If off by more than 0.1 mm, stop the job and check the zero.)',
                        '(Raise to Z10 or higher and remove the paper BEFORE pressing Resume.)',
                        'M600']
-        self.L += [f'M3 S{t["rpm"]}', 'G4 S3']
+        self.L += [f'M3 S{t["rpm"]}', 'M851 S100', 'G4 S3']      # vacuum on at 100% after the spindle
         self.rapid(z=SAFE_START)
 
     def rapid(self, x=None, y=None, z=None):
@@ -316,7 +319,7 @@ class Program:
     def finish(self, path):
         self.L += ['', '(===== END =====)']
         self.rapid(z=SAFE)
-        self.L += ['M5', 'G0 X0 Y0', 'M30']
+        self.L += ['M5', 'M852', 'G0 X0 Y0', 'M30']
         with open(path, 'w') as fh:
             fh.write('\n'.join(self.L) + '\n')
 
@@ -328,14 +331,12 @@ def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, pro
     BX, BY = lay['board_x'], lay['board_y']
     vents = [np.array(v, float) for v in half['vents']]
     detail = half.get('detail', [])
-    tools = [dict(t, shankR=3.175 / 2) for t in SAFE_TOOLS if detail or t['kind'] != 'vbit']
-    for k, t in enumerate(tools):
-        t['n'] = k + (1 if args.resume else 2)
+    tools = [dict(t, n=int(t['lib']), shankR=3.175 / 2) for t in SAFE_TOOLS if detail or t['kind'] != 'vbit']
     listed = tools if args.resume else [dict(T1, use='roughing + alignment pin holes')] + tools
     head = [f'(Mold half {H} - ' + ('FINISH ONLY: the 1/8in roughing and pin holes must already be cut' if args.resume
                                     else 'complete job') + '. Material: GRAPHITE. CONSERVATIVE)',
-            '(TOOLS - library rack numbers:)'] + [
-        f'(  T{t["n"]} = #{t["lib"]} {t["name"]} : {t["use"]}'
+            '(TOOLS - T numbers are the library rack numbers:)'] + [
+        f'(  T{t["n"]} = {t["name"]} : {t["use"]}'
         + (' + vents' if vents and 'vent_feed' in t else '') + f', max bite {t["stepdown"]:g} mm)' for t in listed] + [
         f'(Entries ramp at {RAMP_DEG:g} deg max. Auto Leveling off, Z0 on the top face.)',
         f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{BY:g})',
@@ -407,9 +408,9 @@ def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, pro
     times = []
     for op, t in enumerate(tools, 1 if args.resume else 2):
         if op > 1:
-            prog.L += ['', f'(===== TOOL CHANGE: install T{t["n"]} = #{t["lib"]} {t["name"]} =====)']
+            prog.L += ['', f'(===== TOOL CHANGE: install T{t["n"]} = {t["name"]} =====)']
         t0 = prog.minutes
-        prog.tool(t, f'OPERATION {op} - T{t["n"]} #{t["lib"]}: {t["use"].upper()}')
+        prog.tool(t, f'OPERATION {op} - T{t["n"]}: {t["use"].upper()}')
         if t['kind'] == 'flat':
             dil, prof = (lambda a, r=t['r']: disk_dilate(a, r)), profile_flat(t['r'])
             target = disk_dilate(h + t['stock'], t['r'] + t['stock'])
@@ -434,7 +435,7 @@ def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, pro
                     prog.path(pts, t['vent_feed'], t['plunge'])
                     sim_line(np.clip(pts, [gx[0], gy[0], -9], [gx[-1], gy[-1], 9]), prof)
         times.append(prog.minutes - t0)
-        print(f'T{t["n"]} #{t["lib"]}: {n} layers, {times[-1]:.1f} min, deepest target '
+        print(f'T{t["n"]}: {n} layers, {times[-1]:.1f} min, deepest target '
               f'{target[logo if t["kind"] == "vbit" else cavity].min():.2f}')
 
     nc = os.path.join(args.outdir, args.out or f'Mold_Half_{H}_conservative.nc')
@@ -541,17 +542,17 @@ def main():
     ntools = 3 if detail else 2
     prog = Program([
         f'(Mold half {H} - complete job: {ntools} tools, {ntools - 1} tool changes. Material: {args.material.upper()})',
-        '(TOOLS - library rack numbers:)',
-        f'(  T1 = #{T1["lib"]} {T1["name"]} : roughing + alignment pin holes)',
-        f'(  T2 = #{T2["lib"]} {T2["name"]} : finishing' + (' + vents)' if vents else ')'),
-    ] + ([f'(  T3 = #{T3["lib"]} {T3["name"]} : logo detail)'] if detail else []) + [
+        '(TOOLS - T numbers are the library rack numbers:)',
+        f'(  T{T1["n"]} = {T1["name"]} : roughing + alignment pin holes)',
+        f'(  T{T2["n"]} = {T2["name"]} : finishing' + (' + vents)' if vents else ')'),
+    ] + ([f'(  T{T3["n"]} = {T3["name"]} : logo detail)'] if detail else []) + [
         f'(Entries ramp at {RAMP_DEG:g} deg max, pin holes helical. Auto Leveling off, probe Z0 on the top face.)',
         f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{BY:g})',
         f'(Board {BX:g} x {BY:g} x {T:g} mm, model scale {lay["scale"]:.3f})',
     ], pause=args.paper_pause)
 
     # ================= op 1, T1: roughing + pin holes =================
-    prog.tool(T1, 'OPERATION 1 - T1 3.175mm FLAT: ROUGHING + PIN HOLES')
+    prog.tool(T1, 'OPERATION 1 - T101 3.175mm FLAT: ROUGHING + PIN HOLES')
     t_start = prog.minutes
     drop1 = disk_dilate(h + T1['stock'], T1['R'] + T1['stock'])
     zmin = drop1[h > -40].min()
@@ -580,8 +581,8 @@ def main():
         return
 
     # ================= op 2, T2: finishing (+ vents) =================
-    prog.L += ['', '(===== TOOL CHANGE: remove T1 3.175mm flat, install T2 1.0mm ball =====)']
-    prog.tool(T2, 'OPERATION 2 - T2 1.0mm BALL: FINISHING' + (' + VENTS' if vents else ''))
+    prog.L += ['', '(===== TOOL CHANGE: remove T101 3.175mm flat, install T206 1.0mm ball =====)']
+    prog.tool(T2, 'OPERATION 2 - T206 1.0mm BALL: FINISHING' + (' + VENTS' if vents else ''))
     t_start = prog.minutes
     # ball drop-cutter, limited so the 1/8" shank above the reach never touches a wall
     drop2 = np.maximum(ball_dilate(h, T2['r']), disk_dilate(h, T2['shankR']) - T2['reach'])
@@ -621,8 +622,8 @@ def main():
     # ================= op 3, T3: V-bit rest finishing of the logo areas =================
     t3 = 0.0
     if detail:
-        prog.L += ['', '(===== TOOL CHANGE: remove T2 1.0mm ball, install T3 0.1mm 60deg V-bit =====)']
-        prog.tool(T3, 'OPERATION 3 - T3 0.1mm V-BIT: LOGO DETAIL')
+        prog.L += ['', '(===== TOOL CHANGE: remove T206 1.0mm ball, install T304 0.1mm 60deg V-bit =====)']
+        prog.tool(T3, 'OPERATION 3 - T304 0.1mm V-BIT: LOGO DETAIL')
         t_start = prog.minutes
         pv = profile_vbit(T3['tip'], T3['half_angle'])
         for bx0, bx1, by0, by1 in detail:

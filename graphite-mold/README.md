@@ -35,20 +35,20 @@ narrow slots that the 1 mm ball cannot finish with only 3 mm of reach (see [Limi
 ## Each NC file
 
 1. Header comments listing both tools and the work zero.
-2. **Operation 1, `M6 T1`**, 3.175 mm (1/8") 2-flute flat end mill: roughing in 0.6 mm steps, leaving
+2. **Operation 1, `M6 T101`**, 3.175 mm (1/8") 2-flute flat end mill: roughing in 0.6 mm steps, leaving
    0.15 mm, then the four pin holes as helical (spiral) cuts.
-3. **Tool change:** a `TOOL CHANGE` comment, spindle off (`M5`), then `M6 T2`.
-4. **Operation 2, `M6 T2`**, 1.0 mm ball end mill: two finishing passes (along X, then along Y) over
+3. **Tool change:** a `TOOL CHANGE` comment, spindle off (`M5`), vacuum off (`M852`), then `M6 T206`.
+4. **Operation 2, `M6 T206`**, 1.0 mm ball end mill: two finishing passes (along X, then along Y) over
    the cavity, sprue, runner and gates. On half A the vents are traced last, each starting off the
    board edge.
 5. **Only when the half has a logo** (from `texture.py --logo`): another tool change, then
-   **Operation 3, `M6 T3`**, the 0.1 mm 60 degree V-bit (#304): rests the logo area the ball could not
+   **Operation 3, `M6 T304`**, the 0.1 mm 60 degree V-bit (#304): rests the logo area the ball could not
    form, in layers no deeper than 0.2 mm (wood) below what the ball left.
 6. Spindle off, return to X0 Y0, and a single `M30`.
 
-`check_nc.py` confirms each file has **two `M6` calls (T1 then T2), or three with T3, and one `M30` as
-the last command**, the spindle is stopped before each tool change and running before any cut, and no comment
-has nested parentheses. `make_mold.sh` runs it automatically and stops on a failure.
+`check_nc.py` confirms each file has one to six `M6` calls with 3-digit rack numbers and one `M30` as the last command,
+that the spindle and vacuum are off for every tool change and on for every cut, and that no comment has nested
+parentheses. `make_mold.sh` runs it automatically and stops on a failure.
 
 ## Usage
 
@@ -132,8 +132,13 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
 - **Material profiles:** `cam.py --material wood|graphite` picks the depth of cut and feeds (graphite is
   more cautious until a test cut says otherwise) and writes the material into the header. Name files with
   the part, set, half and material, e.g. `1911_set1_A_Wood.nc`.
-- **Tools are named by rack number** from the tool library: T1 = #101 (1/8" flat), T2 = #206 (1 mm ball,
-  4 mm flute; #202 also fits), T3 = #304 (0.1 mm 60 degree V-bit, logo halves only).
+- **The T number is the rack number.** `M6 T407` asks for bit 407, so the machine's own prompt and tool display show it.
+  In the Air's firmware source (Makera 1.0.9 and the community build), a manual tool change accepts any T number, waits for
+  the change and then measures the bit. Reserved: 0, 9999, and 999990 and up (probes).
+  `M6` does nothing when that number is already loaded. After replacing a broken bit with one of the same number,
+  measure it with `M491` before running again.
+- **Vacuum on the external output:** `M851 S100` right after each spindle start, `M852` after each `M5`, so it is off while a
+  bit is changed and measured and at the end. After an abort or E-stop it may stay on with the Makera firmware: send `M852`.
 - Each tool starts with `G0 Z10` before its first X/Y move.
 
 ## Conservative graphite files (`--conservative`)
@@ -143,20 +148,19 @@ was a bite of up to 2.6 mm deep, and it broke a 1 mm bit 11 seconds into its fir
 
 ```bash
 python3 cam.py out B --material graphite --conservative            # whole half: 6 tools
-python3 cam.py out A --material graphite --conservative --resume   # T1 already cut: 5 tools, renumbered from T1
+python3 cam.py out A --material graphite --conservative --resume   # T101 work already cut: 5 tools
 ```
 
-- Two cheap corn bits (#907 2 mm, #406 1 mm) clear the narrow spots, #207 (2 mm ball) does most of the finishing,
+- Two cheap corn bits (#407 2 mm, #406 1 mm) clear the narrow spots, #207 (2 mm ball) does most of the finishing,
   #202 (1 mm ball) cuts only the fine detail and vents, and #304 cuts the logo.
 - Every layer is measured from the simulated material, so no pass is deeper than the tool's `stepdown` (square to the
   surface) and none reaches more than about `drop` down a steep wall. The shank is kept clear of standing graphite too.
-- T numbers run in order within each file, so the same bit can have a different T number in each. Go by the rack number.
 - Feeds are set low on purpose, close to the ones used on metal jobs. Expect 5 to 6 hours per half for the 1 ozt 1911.
 
 ## Carvera Air setup
 
 - **Auto Leveling off** unless you want it, and probe Z0 on the top face of the stock.
-- **Paper-test pause (off by default, `cam.py --paper-pause`):** after `M6 T2` and `M6 T3` the file pauses
+- **Paper-test pause (off by default, `cam.py --paper-pause`):** after each `M6` but the first the file pauses
   with `M600` (spindle off, after the bit is measured). Jog to an uncut spot, step down until paper drags (work Z about 0.1), do not re-zero,
   raise to Z10 or higher, then Resume. Checked against the community firmware; confirm on stock firmware.
 
@@ -164,9 +168,8 @@ python3 cam.py out A --material graphite --conservative --resume   # T1 already 
 - **Holding the board:** double-sided tape plus edge stops works best. The pin holes are 10 mm in from
   the corners, and on half A the vents run off the left and right edges and off the back edge. If you
   use clamps, put them at the middle of the front edge, or on the sides near Y = 30.
-- **Tools:** T1 is a 1/8" (3.175 mm) 2-flute flat end mill; T2 is a 1.0 mm ball end mill on a 1/8" shank.
-  `M6 Tn` should make the Air prompt for the tool and measure its length. If the controller rejects
-  `M6`, delete both `M6` lines, stop at the `TOOL CHANGE` comment, and swap the tool and set its length by hand.
+- **Tools:** #101 is a 1/8" (3.175 mm) 2-flute flat end mill; #206 is a 1.0 mm ball end mill on a 1/8" shank.
+  Each `M6` stops for the bit and then measures its length.
 - **Order:** half A, then half B, each face-up, one file each.
 - **Dry run first:** set Z0 about 10 mm above the board and run the file in the air to check the clamps,
   the travel and the tool change.
