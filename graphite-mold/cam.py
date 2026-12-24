@@ -176,6 +176,12 @@ class Program:
         self.minutes = 0.0
         self.straight_entries = 0
         self.pos = np.array([0.0, 0.0, SAFE])
+        self.swept = {}                 # tool number -> (radius, XY points visited below Z10)
+        self.sweep = None
+
+    def visit(self, a, b):
+        if self.sweep is not None and min(a[2], b[2]) < SAFE_START - 1e-6:
+            self.sweep += [tuple(a[:2]), tuple(b[:2])]
 
     def tool(self, t, banner):
         self.L += ['', f'(===== {banner} =====)', f'(T{t["n"]}: {t["name"]})']
@@ -191,7 +197,9 @@ class Program:
                        '(Raise to Z10 or higher and remove the paper BEFORE pressing Resume.)',
                        'M600']
         self.L += [f'M3 S{t["rpm"]}', 'M851 S100', 'G4 S3']      # vacuum on at 100% after the spindle
+        self.sweep = None
         self.rapid(z=SAFE_START)
+        self.sweep = self.swept.setdefault(t['n'], (3.175 / 2, []))[1]      # every bit has a 1/8in shank, and that is what meets a clamp
 
     def rapid(self, x=None, y=None, z=None):
         p = self.pos.copy()
@@ -201,12 +209,14 @@ class Program:
                 p[i] = v
                 w.append(f'{k}{num(v)}')
         self.minutes += np.linalg.norm(p - self.pos) / 3000
+        self.visit(self.pos, p)
         self.pos = p
         self.L.append('G0 ' + ' '.join(w))
 
     def feed(self, x, y, z, f):
         p = np.array([x, y, z])
         self.minutes += np.linalg.norm(p - self.pos) / f
+        self.visit(self.pos, p)
         self.pos = p
         self.L.append(f'G1 X{num(x)} Y{num(y)} Z{num(z)} F{f:.0f}')
 
@@ -278,8 +288,11 @@ class Program:
             self.feed(*q, t['plunge'] if d[2] < -0.5 * np.hypot(d[0], d[1]) else t['feed'])
 
         z0 = pts[0, 2] + bite
-        self.rapid(z=CLEAR)
-        self.rapid(pts[0, 0], pts[0, 1])
+        if self.pos[2] < CLEAR:
+            self.rapid(z=CLEAR)
+        self.rapid(pts[0, 0], pts[0, 1])                # still at Z10 right after a tool change
+        if self.pos[2] > CLEAR:
+            self.rapid(z=CLEAR)
         if z0 + 0.4 < CLEAR:
             self.feed(pts[0, 0], pts[0, 1], z0 + 0.4, 600)
         self.feed(pts[0, 0], pts[0, 1], z0, t['plunge'])
@@ -301,8 +314,10 @@ class Program:
 
     def helix_hole(self, px, py, d, depth, R, f):
         hr = (d - 2 * R) / 2
-        self.rapid(z=SAFE)
-        self.rapid(px + hr, py)
+        if self.pos[2] < SAFE:
+            self.rapid(z=SAFE)
+        self.rapid(px + hr, py)                         # still at Z10 right after a tool change
+        self.sweep += [(px - hr, py - hr), (px + hr, py + hr)]
         self.rapid(z=CLEAR)
         self.feed(px + hr, py, 0.0, f)
         z = 0.0
@@ -316,12 +331,39 @@ class Program:
         self.feed(px, py, -depth, f)
         self.rapid(z=SAFE)
 
-    def finish(self, path):
+    def edge_report(self, bx, by):
+        """Header lines: the area each bit sweeps below Z10 (cuts and hops, 1/8in shank included) and where it
+        comes within 1 mm of an edge of the block or passes it. Clamps must stay out of these areas."""
+        out = ['(CLAMPS: keep them out of the areas below, 1/8in shank included. Bits hop between cuts at Z1 to Z3.)']
+        self.reach = {}
+        for n, (r, p) in self.swept.items():
+            x, y = np.array(p).T
+            box = (x.min() - r, x.max() + r, y.min() - r, y.max() + r)
+            self.reach[n] = box
+            out.append(f'(  T{n}: X{box[0]:.1f} to {box[1]:.1f}, Y{box[2]:.1f} to {box[3]:.1f})')
+            for side, d in (('LEFT', -box[0]), ('RIGHT', box[1] - bx), ('FRONT', -box[2]), ('BACK', box[3] - by)):
+                if d > 0.05:
+                    out.append(f'(    PASSES the {side} edge by {d:.1f} mm)')
+                elif d > -1:
+                    out.append(f'(    comes within {max(-d, 0):.1f} mm of the {side} edge)')
+        return out
+
+    def finish(self, path, board=None):
         self.L += ['', '(===== END =====)']
-        self.rapid(z=SAFE)
-        self.L += ['M5', 'M852', 'G0 X0 Y0', 'M30']
+        self.rapid(z=SAFE_START)                        # straight up and stop there: no XY move that could meet a clamp
+        self.L += ['M5', 'M852', 'M30']
+        if board:
+            i = self.L.index('G21')
+            self.L[i:i] = self.edge_report(*board)
         with open(path, 'w') as fh:
             fh.write('\n'.join(self.L) + '\n')
+
+
+def vent_lines(half, bx, by):
+    """Vent paths of a half. They start just off the block, so the 1 mm ball enters from the side without a plunge,
+    but no further out than it needs (0.8 mm: its radius plus 0.3), because clamps may stand there."""
+    over = 0.8
+    return [np.clip(np.array(v, float), -over, [bx + over, by + over]) for v in half['vents']]
 
 
 def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, profile_flat, profile_ball,
@@ -329,7 +371,7 @@ def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, pro
     """Everything after T1 for --conservative. Each layer is measured from the simulated material, so no pass is
     deeper than the tool's stepdown, also where the 1/8in flat could not go."""
     BX, BY = lay['board_x'], lay['board_y']
-    vents = [np.array(v, float) for v in half['vents']]
+    vents = vent_lines(half, BX, BY)
     detail = half.get('detail', [])
     tools = [dict(t, n=int(t['lib']), shankR=3.175 / 2) for t in SAFE_TOOLS if detail or t['kind'] != 'vbit']
     listed = tools if args.resume else [dict(T1, use='roughing + alignment pin holes')] + tools
@@ -344,6 +386,7 @@ def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, pro
     if args.resume:
         prog.L = head + ['G21', 'G90', 'G94', 'G17']
         prog.pos = np.array([0.0, 0.0, SAFE])
+        prog.swept = {}                 # T101 does not run in this file
     else:
         prog.L = head + prog.L[prog.L.index('G21'):]
 
@@ -439,7 +482,7 @@ def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, pro
               f'{target[logo if t["kind"] == "vbit" else cavity].min():.2f}')
 
     nc = os.path.join(args.outdir, args.out or f'Mold_Half_{H}_conservative.nc')
-    prog.finish(nc)
+    prog.finish(nc, (BX, BY))
     print(f'{os.path.basename(nc)}: {len(prog.L)} lines | total {sum(times) + (0 if args.resume else t1):.0f} min')
     np.savez_compressed(os.path.join(args.outdir, f'sim_{H}_conservative.npz'), h=h, sim=sim, gx=gx, gy=gy)
 
@@ -537,7 +580,7 @@ def main():
         return np.where(d <= rmax, np.maximum(d - tip, 0) / np.tan(np.radians(half_angle)), np.inf)
 
     pflat, pball = profile_flat(T1['R']), profile_ball(T2['r'])
-    vents = [np.array(v, float) for v in half['vents']]
+    vents = vent_lines(half, BX, BY)
     detail = half.get('detail', [])
     ntools = 3 if detail else 2
     prog = Program([
@@ -658,7 +701,7 @@ def main():
         t3 = prog.minutes - t_start
 
     nc = os.path.join(outdir, args.out or f'Mold_Half_{H}_complete.nc')
-    prog.finish(nc)
+    prog.finish(nc, (BX, BY))
 
     # ---------- verification against the target surface (+-1 cell tolerance at vertical walls) ----------
     inside = (GY <= BY) & (GX > X0 + 3) & (GX < X1 - 3) & (GY > Y0 + 3)

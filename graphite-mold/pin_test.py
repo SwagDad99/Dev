@@ -53,7 +53,7 @@ def main():
     ])
     prog.tool(t, f'PIN HOLE {d:g} x {depth:g} mm')
     prog.helix_hole(x, y, d, depth, t['R'], t['plunge'])
-    prog.finish(a.out)
+    prog.finish(a.out, (lay["board_x"], lay["board_y"]) if lay else None)
     print(f'{a.out}: hole {d:g} x {depth:g} mm at {where}, T{t["n"]}, {prog.minutes:.1f} min')
 
 

@@ -38,6 +38,8 @@ def transform(lines, fn_xy, fn_ij, note):
     out = []
     for raw in lines:
         line = raw.rstrip('\n')
+        if re.match(r'\((CLAMPS:|  T\d+: X|    (PASSES|comes within) )', line):
+            continue                            # clamp areas are in the half's own coordinates: wrong once moved
         if line.startswith('(WCS:'):
             out.append(f'(WCS: X0 Y0 = front-left corner of the STOCK, Z0 = top of stock. {note})')
             continue

@@ -44,7 +44,8 @@ narrow slots that the 1 mm ball cannot finish with only 3 mm of reach (see [Limi
 5. **Only when the half has a logo** (from `texture.py --logo`): another tool change, then
    **Operation 3, `M6 T304`**, the 0.1 mm 60 degree V-bit (#304): rests the logo area the ball could not
    form, in layers no deeper than 0.2 mm (wood) below what the ball left.
-6. Spindle off, return to X0 Y0, and a single `M30`.
+6. Lift straight up to Z10, spindle off, vacuum off, and a single `M30`. There is no move back to X0 Y0, so nothing can
+   run into a clamp on the way.
 
 `check_nc.py` confirms each file has one to six `M6` calls with 3-digit rack numbers and one `M30` as the last command,
 that the spindle and vacuum are off for every tool change and on for every cut, and that no comment has nested
@@ -139,7 +140,10 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
   measure it with `M491` before running again.
 - **Vacuum on the external output:** `M851 S100` right after each spindle start, `M852` after each `M5`, so it is off while a
   bit is changed and measured and at the end. After an abort or E-stop it may stay on with the Makera firmware: send `M852`.
-- Each tool starts with `G0 Z10` before its first X/Y move.
+- Each tool starts with `G0 Z10`, crosses to its first cut at Z10, and only then comes down.
+- **Clamps:** the header lists the area each bit covers below Z10 and every edge it passes or comes within 1 mm of. Keep
+  clamps out of those areas: hops between cuts are only at Z1 to Z3. The areas include the 1/8" shank;
+  the collet and spindle nose above it are wider.
 
 ## Conservative graphite files (`--conservative`)
 
@@ -166,8 +170,8 @@ python3 cam.py out A --material graphite --conservative --resume   # T101 work a
 
 - **Work zero:** X0 Y0 at the board's **front-left corner**, Z0 on the **top face**. The pour edge goes at the back.
 - **Holding the board:** double-sided tape plus edge stops works best. The pin holes are 10 mm in from
-  the corners, and on half A the vents run off the left and right edges and off the back edge. If you
-  use clamps, put them at the middle of the front edge, or on the sides near Y = 30.
+  the corners, and on half A the vents run 0.8 mm (2.4 mm with the bit's shank) off the side edges and the back edge. If you
+  use clamps, keep them out of the areas listed at the top of the file.
 - **Tools:** #101 is a 1/8" (3.175 mm) 2-flute flat end mill; #206 is a 1.0 mm ball end mill on a 1/8" shank.
   Each `M6` stops for the bit and then measures its length.
 - **Order:** half A, then half B, each face-up, one file each.
