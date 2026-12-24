@@ -4,7 +4,7 @@ Usage:  python check_nc.py FILE.nc [FILE.nc ...]     (exit code 1 if any check f
 
 Each file must have:
   * M6 tool calls in order: T1 then T2 for a mold half, plus T3 when it has a logo for the V-bit
-    (a pin_test.py file has only T1)
+    (a pin_test.py file has only T1); a --conservative job has up to six tools, T1 to T6
   * a spindle start (M3 S...) after each M6, before any cutting move
   * the spindle stopped (M5) before every tool change after the first
   * exactly one M30, and it is the last command in the file
@@ -38,8 +38,8 @@ def check(path):
     m6 = [(n, l) for n, l in lines if re.match(r'^M0?6\b', l)]
     m30 = [(n, l) for n, l in lines if re.search(r'\bM30\b', l)]
     tools = [re.search(r'T(\d+)', l).group(1) if re.search(r'T(\d+)', l) else '?' for _, l in m6]
-    if len(m6) not in (1, 2, 3):
-        errors.append(f'expected 1 to 3 M6 calls, found {len(m6)}')
+    if not 1 <= len(m6) <= 6:
+        errors.append(f'expected 1 to 6 M6 calls, found {len(m6)}')
     elif tools != [str(k) for k in range(1, len(m6) + 1)]:
         errors.append(f'expected M6 T1, T2, ... in order, found {tools}')
     if len(m30) != 1:

@@ -136,6 +136,23 @@ On a non-square board the pins stay 10 mm in from each corner, with the back-rig
   4 mm flute; #202 also fits), T3 = #304 (0.1 mm 60 degree V-bit, logo halves only).
 - Each tool starts with `G0 Z10` before its first X/Y move.
 
+## Conservative graphite files (`--conservative`)
+
+The normal two-tool file sends the 1 mm ball straight into anything the 1/8" flat could not enter. On the 1911 that
+was a bite of up to 2.6 mm deep, and it broke a 1 mm bit 11 seconds into its first graphite cut. `--conservative` avoids that:
+
+```bash
+python3 cam.py out B --material graphite --conservative            # whole half: 6 tools
+python3 cam.py out A --material graphite --conservative --resume   # T1 already cut: 5 tools, renumbered from T1
+```
+
+- Two cheap corn bits (#406 2 mm, #902 1 mm) clear the narrow spots, #207 (2 mm ball) does most of the finishing,
+  #202 (1 mm ball) cuts only the fine detail and vents, and #304 cuts the logo.
+- Every layer is measured from the simulated material, so no pass is deeper than the tool's `stepdown` (square to the
+  surface) and none reaches more than about `drop` down a steep wall. The shank is kept clear of standing graphite too.
+- T numbers run in order within each file, so the same bit can have a different T number in each. Go by the rack number.
+- Expect about 3.5 hours per half for the 1 ozt 1911.
+
 ## Carvera Air setup
 
 - **Auto Leveling off** unless you want it, and probe Z0 on the top face of the stock.

@@ -56,6 +56,21 @@ PROFILES = {
         T3=dict(n=3, lib='304', name='60deg V-bit 0.1mm tip, 1FL engraving', tip=0.05, half_angle=30,
                 rpm=12000, feed=200, plunge=80, stepover=0.08, stepdown=0.15)),
 }
+# --conservative (graphite): no pass ever bites more than STEPDOWN below what is really there. Two cheap corn bits
+# clear the spots the 1/8in flat could not enter, then the ball bits and the V-bit only take a thin skin.
+# T numbers are filled in per file, in order, so --resume files start with T1 again.
+SAFE_TOOLS = [
+    dict(kind='flat', lib='406', name='2.0mm HOZLY corn, 10mm flute, was #907', use='clearing narrow spots', r=1.0, reach=9.5,
+         rpm=12000, feed=400, plunge=200, stepover=0.5, stepdown=0.25, drop=0.5, stock=0.15, tol=0.3),
+    dict(kind='flat', lib='902', name='1.0mm HOZLY corn, 7mm flute', use='clearing tight corners', r=0.5, reach=6.8,
+         rpm=12000, feed=300, plunge=120, stepover=0.3, stepdown=0.12, drop=0.3, stock=0.12, tol=0.3),
+    dict(kind='ball', lib='207', name='2mm ball nose 2FL, 12mm flute', use='smooth finishing', r=1.0, reach=10.0,
+         rpm=12000, feed=450, plunge=250, stepover=0.25, stepdown=0.25, drop=0.6, stock=0.0, tol=0.04),
+    dict(kind='ball', lib='202', name='1mm ball nose for metal 2FL, 3mm flute', use='fine detail', r=0.5, reach=2.8,
+         rpm=12000, feed=350, plunge=150, stepover=0.15, stepdown=0.15, drop=0.35, stock=0.0, tol=0.03, vent_feed=200),
+    dict(kind='vbit', lib='304', name=PROFILES['graphite']['T3']['name'], use='logo detail', tip=0.05, half_angle=30,
+         rpm=12000, feed=150, plunge=60, stepover=0.1, stepdown=0.1, drop=0.2, stock=0.0, tol=0.01),
+]
 T1, T2, T3 = (dict(PROFILES['wood'][k]) for k in ('T1', 'T2', 'T3'))
 
 
@@ -93,6 +108,18 @@ def ball_dilate(a, r):
     return out
 
 
+def ball_erode(a, r):
+    """Lowest height whose distance to the surface `a` is at most r."""
+    rp = int(np.ceil(r / RES))
+    out = np.full_like(a, 1e9)
+    for dy in range(-rp, rp + 1):
+        for dx in range(-rp, rp + 1):
+            d2 = (dx * RES) ** 2 + (dy * RES) ** 2
+            if d2 <= r * r:
+                out = np.minimum(out, shift(a, dy, dx, 1e9) - np.sqrt(r * r - d2))
+    return out
+
+
 def vbit_dilate(a, tip, half_angle, rmax=0.6):
     """Drop-cutter tip height of a V-bit (flat tip radius `tip`, flank `half_angle` from the axis)."""
     rp = int(np.ceil(rmax / RES))
@@ -114,6 +141,10 @@ def segments(mask):
 
 def simplify(pts, tol=0.003):
     """Drop points that lie on the straight line between their neighbours (3D, within tol)."""
+    return pts[index_simplify(pts, tol)]
+
+
+def index_simplify(pts, tol=0.003):
     keep = [0]
     for i in range(1, len(pts) - 1):
         a, b = pts[keep[-1]], pts[i + 1]
@@ -125,7 +156,7 @@ def simplify(pts, tol=0.003):
         if (np.linalg.norm(np.cross(seg - a, ab), axis=1) / L).max() > tol:
             keep.append(i)
     keep.append(len(pts) - 1)
-    return pts[keep]
+    return keep
 
 
 def num(v):
@@ -230,6 +261,40 @@ class Program:
             self.feed(*pts[0], f / 2)
             self.straight_entries += 1
 
+    def rest_path(self, pts, surf, t):
+        """Cut pts, which lie at most t['stepdown'] below `surf` (tool height resting on the present material).
+        Goes down through the open cavity to just above the material, sinks into it at RAMP_DEG or less
+        (back and forth on short stretches), returns to clear the wedge, then cuts. Steep drops use the plunge feed."""
+        slope = np.tan(np.radians(RAMP_DEG))
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]      # length along the surface
+        bite = max((surf - pts[:, 2])[s <= t['stepdown'] / slope].max(), 0.0)
+
+        def go(q):
+            d = q - self.pos
+            self.feed(*q, t['plunge'] if d[2] < -0.5 * np.hypot(d[0], d[1]) else t['feed'])
+
+        z0 = pts[0, 2] + bite
+        self.rapid(z=CLEAR)
+        self.rapid(pts[0, 0], pts[0, 1])
+        if z0 + 0.4 < CLEAR:
+            self.feed(pts[0, 0], pts[0, 1], z0 + 0.4, 600)
+        self.feed(pts[0, 0], pts[0, 1], z0, t['plunge'])
+        if bite > 0.04:
+            n = max(int(np.searchsorted(s, bite / slope)) + 1, 2)
+            i, step, off = 0, 1, bite
+            n = min(n, len(pts))
+            while off > 0:
+                if not 0 <= i + step < n:
+                    step = -step
+                off = max(off - slope * abs(s[i + step] - s[i]), 0.0)
+                i += step
+                go(pts[i] + [0, 0, off])
+            for j in range(i - 1, -1, -1):                  # clear the wedge the ramp left
+                go(pts[j])
+        for q in pts[1:]:
+            go(q)
+        self.rapid(z=CLEAR)
+
     def helix_hole(self, px, py, d, depth, R, f):
         hr = (d - 2 * R) / 2
         self.rapid(z=SAFE)
@@ -255,6 +320,128 @@ class Program:
             fh.write('\n'.join(self.L) + '\n')
 
 
+def conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, profile_flat, profile_ball,
+                 profile_vbit, t1):
+    """Everything after T1 for --conservative. Each layer is measured from the simulated material, so no pass is
+    deeper than the tool's stepdown, also where the 1/8in flat could not go."""
+    BX, BY = lay['board_x'], lay['board_y']
+    vents = [np.array(v, float) for v in half['vents']]
+    detail = half.get('detail', [])
+    tools = [dict(t, shankR=3.175 / 2) for t in SAFE_TOOLS if detail or t['kind'] != 'vbit']
+    for k, t in enumerate(tools):
+        t['n'] = k + (1 if args.resume else 2)
+    listed = tools if args.resume else [dict(T1, use='roughing + alignment pin holes')] + tools
+    head = [f'(Mold half {H} - ' + ('FINISH ONLY: the 1/8in roughing and pin holes must already be cut' if args.resume
+                                    else 'complete job') + '. Material: GRAPHITE. CONSERVATIVE)',
+            '(TOOLS - library rack numbers:)'] + [
+        f'(  T{t["n"]} = #{t["lib"]} {t["name"]} : {t["use"]}'
+        + (' + vents' if vents and 'vent_feed' in t else '') + f', max bite {t["stepdown"]:g} mm)' for t in listed] + [
+        f'(Entries ramp at {RAMP_DEG:g} deg max. Auto Leveling off, Z0 on the top face.)',
+        f'(WCS: X0 Y0 = front-left corner of board, Z0 = top of board. Pour edge = back, Y{BY:g})',
+        f'(Board {BX:g} x {BY:g} x {lay["thickness"]:g} mm, model scale {lay["scale"]:.3f})']
+    if args.resume:
+        prog.L = head + ['G21', 'G90', 'G94', 'G17']
+        prog.pos = np.array([0.0, 0.0, SAFE])
+    else:
+        prog.L = head + prog.L[prog.L.index('G21'):]
+
+    base = (GY <= BY + 1e-6) & (h > -40)
+    cavity = base & (disk_dilate(((h < -0.02) & (h > -40)).astype(float), 0.8) > 0.5)
+    for v in vents:                                     # the shallow vents are traced by the 1 mm ball
+        for (xa, ya), (xb, yb) in zip(v[:-1], v[1:]):
+            near = ((GX >= min(xa, xb) - 1.0) & (GX <= max(xa, xb) + 1.0) &
+                    (GY >= min(ya, yb) - 1.0) & (GY <= max(ya, yb) + 1.0))
+            cavity &= ~(near & (h > -0.6))
+    logo = np.zeros_like(base)
+    for bx0, bx1, by0, by1 in detail:
+        logo |= (GX >= bx0) & (GX <= bx1) & (GY >= by0) & (GY <= by1)
+
+    def layers(t, dilate, target, mask, prof):
+        """Rest-machine down to `target` until nothing above tol is left. Corn bits step down in flat levels;
+        ball and V-bits follow the surface, alternating X and Y passes."""
+        step = int(round(t['stepover'] / RES))
+        flat = t['kind'] == 'flat'
+        level, quiet, n, zlow = 0.0, 0, 0, target[mask].min()
+        while quiet < 2:
+            n += 1
+            if n > 200:
+                raise SystemExit(f'#{t["lib"]}: not finished after 200 layers')
+            surf = dilate(sim)
+            # STEPDOWN is measured square to the surface, so a steep wall is skimmed instead of being cut in dozens
+            # of tiny vertical steps; DROP caps how far down such a wall one pass may reach
+            z = np.maximum(np.maximum(target, surf - t['drop']), ball_erode(surf, t['stepdown']))
+            if flat:
+                level = max(level - t['stepdown'], zlow)
+                z = np.maximum(z, level)
+            if 'reach' in t:                            # the shank must clear the material still standing
+                z = np.maximum(z, disk_dilate(sim, t['shankR']) - t['reach'])
+            todo = (mask & (target < surf - t['tol']) & (z < surf - 0.01) &
+                    # leftover measured square to the wall too, so the grid's error on a steep wall does not count
+                    (target < (ball_erode(surf, t['tol']) if flat else (surf + minimum_filter(surf, 3)) / 2)))
+            alongx = n % 2 == 1
+            zz, ss, tt, mm = (z, surf, todo, mask) if alongx else (z.T, surf.T, todo.T, mask.T)
+            u, w = (gx, gy) if alongx else (gy, gx)
+            cut = 0
+            for k, i in enumerate(range(step // 2, tt.shape[0], step)):
+                if not tt[i].any():
+                    continue
+                row = (maximum_filter1d(tt[i].astype(np.uint8), 13) > 0) & mm[i]
+                for a, b in segments(row):
+                    if b - a < 3:
+                        continue
+                    c = np.full(b - a, w[i])
+                    pts = np.c_[u[a:b], c, zz[i, a:b]] if alongx else np.c_[c, u[a:b], zz[i, a:b]]
+                    sf = ss[i, a:b]
+                    # keep the corner points of the path and of the material line above it
+                    keep = np.unique(np.r_[index_simplify(pts), index_simplify(np.c_[pts[:, :2], sf])])
+                    q = np.c_[pts, sf][keep]
+                    if k % 2:
+                        q = q[::-1]
+                    prog.rest_path(q[:, :3], q[:, 3], t)
+                    sim_line(q[:, :3], prof)
+                    cut += 1
+            quiet = 0 if cut or (flat and level > zlow) else quiet + 1
+        return n - 2
+
+    times = []
+    for op, t in enumerate(tools, 1 if args.resume else 2):
+        if op > 1:
+            prog.L += ['', f'(===== TOOL CHANGE: install T{t["n"]} = #{t["lib"]} {t["name"]} =====)']
+        t0 = prog.minutes
+        prog.tool(t, f'OPERATION {op} - T{t["n"]} #{t["lib"]}: {t["use"].upper()}')
+        if t['kind'] == 'flat':
+            dil, prof = (lambda a, r=t['r']: disk_dilate(a, r)), profile_flat(t['r'])
+            target = disk_dilate(h + t['stock'], t['r'] + t['stock'])
+        elif t['kind'] == 'ball':
+            dil, prof = (lambda a, r=t['r']: ball_dilate(a, r)), profile_ball(t['r'])
+            target = dil(h)
+        else:
+            ys, xs = np.where(logo)
+            win = (slice(max(ys.min() - 20, 0), ys.max() + 21), slice(max(xs.min() - 20, 0), xs.max() + 21))
+
+            def dil(a, win=win):
+                out = np.full_like(a, 9.0)
+                out[win] = vbit_dilate(a[win], t['tip'], t['half_angle'])
+                return out
+            prof, target = profile_vbit(t['tip'], t['half_angle']), dil(h)
+        n = layers(t, dil, target, logo if t['kind'] == 'vbit' else cavity, prof)
+        if 'vent_feed' in t:
+            depths = list(np.arange(-t['stepdown'], -lay['vent_d'] + 1e-6, -t['stepdown'])) + [-lay['vent_d']]
+            for v in vents:                             # starts off the board edge, so there is no plunge
+                for vz in depths:
+                    pts = np.c_[v, np.full(len(v), vz)]
+                    prog.path(pts, t['vent_feed'], t['plunge'])
+                    sim_line(np.clip(pts, [gx[0], gy[0], -9], [gx[-1], gy[-1], 9]), prof)
+        times.append(prog.minutes - t0)
+        print(f'T{t["n"]} #{t["lib"]}: {n} layers, {times[-1]:.1f} min, deepest target '
+              f'{target[logo if t["kind"] == "vbit" else cavity].min():.2f}')
+
+    nc = os.path.join(args.outdir, args.out or f'Mold_Half_{H}_conservative.nc')
+    prog.finish(nc)
+    print(f'{os.path.basename(nc)}: {len(prog.L)} lines | total {sum(times) + (0 if args.resume else t1):.0f} min')
+    np.savez_compressed(os.path.join(args.outdir, f'sim_{H}_conservative.npz'), h=h, sim=sim, gx=gx, gy=gy)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('outdir')
@@ -265,7 +452,15 @@ def main():
     ap.add_argument('--reach', type=float, default=T2['reach'], help='T2 reach below the shank, mm (default 3.0)')
     ap.add_argument('--paper-pause', action='store_true',
                     help='stop with M600 after each tool change after T1 (spindle off) for a paper test')
+    ap.add_argument('--conservative', action='store_true',
+                    help='graphite only: corn bits clear in thin layers, then 2 mm ball, 1 mm ball and V-bit')
+    ap.add_argument('--resume', action='store_true',
+                    help='with --conservative: leave the T1 work out of the file (that half is already roughed)')
     args = ap.parse_args()
+    if args.conservative and (args.material != 'graphite' or args.paper_pause):
+        ap.error('--conservative needs --material graphite and has no --paper-pause')
+    if args.resume and not args.conservative:
+        ap.error('--resume needs --conservative')
     outdir, H = args.outdir, args.half.upper()
     T1.update(PROFILES[args.material]['T1'])
     T2.update(PROFILES[args.material]['T2'])
@@ -377,6 +572,11 @@ def main():
     for px, py in half['pins']:
         prog.helix_hole(px, py, lay['pin_d'], lay['pin_depth'], T1['R'], T1['plunge'])
     t1 = prog.minutes - t_start
+
+    if args.conservative:
+        conservative(args, H, lay, half, h, sim, gx, gy, GX, GY, prog, sim_line, profile_flat, profile_ball,
+                     profile_vbit, t1)
+        return
 
     # ================= op 2, T2: finishing (+ vents) =================
     prog.L += ['', '(===== TOOL CHANGE: remove T1 3.175mm flat, install T2 1.0mm ball =====)']
