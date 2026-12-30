@@ -74,6 +74,7 @@ Steps one at a time:
 | Script | Does |
 |---|---|
 | `heights.py MODEL OUT.npz` | Ray-casts the model into a two-sided heightfield (`--res`, default 0.077 mm) |
+| `channel.py OUT.nc A\|B SPEC.json` | Widens and deepens thin channels in a mold that is already cut, and adds vents. `channel_1911_1oz.json` is the 1911 trigger guard and hammer |
 | `label.py OUT.nc A\|B --x X --y Y` | Engraves an A or B on the flat face with #304, 8 mm high and 0.3 mm deep, to tell the halves apart |
 | `build_mold.py HEIGHTS.npz OUTDIR` | Builds both halves and writes `layout.json`. Options: `--scale`, `--board`, `--thickness`, `--min-floor`, `--ybase`, `--pin-d`, `--pin-depth`, `--vent-w`, `--vent-d` |
 | `cam.py OUTDIR A\|B` | Toolpaths for one half, simulates the cut, and reports run time, gouges and material left. Option: `--reach` |
@@ -197,6 +198,9 @@ python3 cam.py out A --material graphite --conservative --resume   # #101 work a
   they stop about 3 mm down in slots narrower than the shank instead of rubbing the shank on the wall.
   The material-left panel of the preview shows where. With a long-reach or tapered-neck ball, run
   `cam.py OUTDIR A --reach 6` (and the same for B) to finish them to full depth.
+- **Thin parts:** a part of the model narrower than the smallest ball bit (1 mm) comes out only a shallow groove, and silver will not
+  fill it. The 1911's trigger guard is 0.75 mm wide at 1 ozt: the mold was 0.3 mm thick there against 2.3 mm in the model.
+  Thicken such parts to about 1.4 x 2 mm in the model first, or repair the cut mold with `channel.py`.
 - **Vent width:** the 1 mm ball cuts vents 1.0 mm wide, not the 1.2 mm in the STL.
 - **Pin fit:** 4.0 mm holes may be tight on real 4 mm dowels. Test one hole first, or use `--pin-d 4.05`.
 - **Not machine-verified:** the toolpaths come from this simulation, not from Makera CAM. Dry-run them first.
