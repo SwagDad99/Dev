@@ -35,8 +35,13 @@ def main():
     ap.add_argument('half', choices=['A', 'B'])
     ap.add_argument('spec')
     ap.add_argument('--board', type=float, nargs=2, default=(50.0, 50.0), metavar=('X', 'Y'))
+    ap.add_argument('--only', nargs='+', metavar='NAME', help='cut only the channels and vents with these names')
     a = ap.parse_args()
     spec = json.load(open(a.spec))
+    if a.only:
+        spec = {k: [c for c in v if c['name'] in a.only] for k, v in spec.items()}
+        if not any(spec.values()):
+            ap.error('--only matches nothing in the spec')
     t = next(dict(t, n=int(t['lib'])) for t in cam.SAFE_TOOLS if t['lib'] == '406')
     r, step = t['r'], 0.1
 

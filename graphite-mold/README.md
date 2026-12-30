@@ -74,7 +74,7 @@ Steps one at a time:
 | Script | Does |
 |---|---|
 | `heights.py MODEL OUT.npz` | Ray-casts the model into a two-sided heightfield (`--res`, default 0.077 mm) |
-| `channel.py OUT.nc A\|B SPEC.json` | Widens and deepens thin channels in a mold that is already cut, and adds vents. `channel_1911_1oz.json` is the 1911 trigger guard and hammer |
+| `channel.py OUT.nc A\|B SPEC.json` | Widens and deepens thin channels in a mold that is already cut, and adds vents. `channel_1911_1oz.json` is the 1911 trigger guard, trigger and hammer. `--only NAME` cuts just the named channels |
 | `label.py OUT.nc A\|B --x X --y Y` | Engraves an A or B on the flat face with #304, 8 mm high and 0.3 mm deep, to tell the halves apart |
 | `build_mold.py HEIGHTS.npz OUTDIR` | Builds both halves and writes `layout.json`. Options: `--scale`, `--board`, `--thickness`, `--min-floor`, `--ybase`, `--pin-d`, `--pin-depth`, `--vent-w`, `--vent-d` |
 | `cam.py OUTDIR A\|B` | Toolpaths for one half, simulates the cut, and reports run time, gouges and material left. Option: `--reach` |
